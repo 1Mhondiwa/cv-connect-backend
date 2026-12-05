@@ -54,7 +54,8 @@ jobs:
           ADMIN_SECRET_KEY: test-admin-secret
           ECS_EMPLOYEE_SECRET_KEY: test-ecs-secret
           NODE_ENV: test
-          LOG_LEVEL: error
+          # LOG_LEVEL is deliberately unset: logger.test.js asserts the level
+          # implied by NODE_ENV, and an env override breaks that assertion.
         run: npm test
       - name: Check syntax
         run: node --check server.js && node --check config/database.js
