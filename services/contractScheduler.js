@@ -1,4 +1,4 @@
-﻿// services/contractScheduler.js
+// services/contractScheduler.js
 const cron = require('node-cron');
 const { updateExpiredContracts } = require('../utils/contractManager');
 const logger = require('../utils/logger');
@@ -18,22 +18,22 @@ class ContractScheduler {
    */
   start() {
     if (this.isRunning) {
-      logger.info('âš ï¸ Contract scheduler is already running');
+      logger.info('Contract scheduler is already running');
       return;
     }
 
     // Schedule job to run daily at 2:00 AM
     this.job = cron.schedule('0 2 * * *', async () => {
-      logger.info('ðŸ• Running scheduled contract expiration check...');
+      logger.info('Running scheduled contract expiration check...');
       try {
         const result = await updateExpiredContracts();
         if (result.success && result.updated_count > 0) {
-          logger.info(`âœ… Scheduled job completed: ${result.message}`);
+          logger.info(`Scheduled job completed: ${result.message}`);
         } else {
-          logger.info('âœ… Scheduled job completed: No expired contracts found');
+          logger.info('Scheduled job completed: No expired contracts found');
         }
       } catch (error) {
-        logger.error('âŒ Scheduled contract expiration check failed:', error);
+        logger.error('Scheduled contract expiration check failed:', error);
       }
     }, {
       scheduled: false, // Don't start immediately
@@ -43,7 +43,7 @@ class ContractScheduler {
     this.job.start();
     this.isRunning = true;
     
-    logger.info('âœ… Contract expiration scheduler started - runs daily at 2:00 AM UTC');
+    logger.info('Contract expiration scheduler started - runs daily at 2:00 AM UTC');
   }
 
   /**
@@ -51,7 +51,7 @@ class ContractScheduler {
    */
   stop() {
     if (!this.isRunning || !this.job) {
-      logger.info('âš ï¸ Contract scheduler is not running');
+      logger.info('Contract scheduler is not running');
       return;
     }
 
@@ -59,7 +59,7 @@ class ContractScheduler {
     this.job = null;
     this.isRunning = false;
     
-    logger.info('ðŸ›‘ Contract expiration scheduler stopped');
+    logger.info('Contract expiration scheduler stopped');
   }
 
   /**
@@ -76,13 +76,13 @@ class ContractScheduler {
    * Run the contract expiration check manually (for testing or immediate execution)
    */
   async runNow() {
-    logger.info('ðŸ”„ Running manual contract expiration check...');
+    logger.info('Running manual contract expiration check...');
     try {
       const result = await updateExpiredContracts();
-      logger.info(result.success ? `âœ… Manual check completed: ${result.message}` : `âŒ Manual check failed: ${result.error}`);
+      logger.info(result.success ? `Manual check completed: ${result.message}` : `Manual check failed: ${result.error}`);
       return result;
     } catch (error) {
-      logger.error('âŒ Manual contract expiration check failed:', error);
+      logger.error('Manual contract expiration check failed:', error);
       return {
         success: false,
         error: error.message
