@@ -137,7 +137,7 @@ router.get('/profile', authenticateToken, requireRole(['freelancer']), async (re
       completedJobsResult = await db.query(
         `SELECT 
            h.hire_id,
-           h.created_at as hire_date,
+           h.hire_date,
            h.project_title,
            h.project_description,
            h.agreed_rate,
@@ -1522,7 +1522,7 @@ router.delete('/skills/:skillId', authenticateToken, requireRole(['freelancer'])
       let activitiesResult = { rows: [] };
       try {
         activitiesResult = await db.query(
-          `SELECT activity_date, activity_type, status
+          `SELECT activity_id, activity_date, activity_type, status, details
            FROM "Activity"
            WHERE user_id = $1 AND role = 'freelancer'
            ORDER BY activity_date DESC
@@ -1605,7 +1605,7 @@ router.get('/activity', authenticateToken, requireRole(['freelancer']), async (r
   try {
     const userId = req.user.user_id;
     const result = await db.query(
-      `SELECT activity_date, activity_type, status
+      `SELECT activity_id, activity_date, activity_type, status, details
        FROM "Activity"
        WHERE user_id = $1 AND role = 'freelancer'
        ORDER BY activity_date DESC
@@ -1765,7 +1765,7 @@ router.get('/hiring/history', authenticateToken, requireRole(['freelancer']), as
     const hiringHistoryResult = await db.query(
       `SELECT 
          h.hire_id,
-         h.created_at as hire_date,
+         h.hire_date,
          h.project_title,
          h.project_description,
          h.agreed_terms,

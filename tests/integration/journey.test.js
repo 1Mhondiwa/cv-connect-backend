@@ -266,10 +266,7 @@ describe('every page the web app loads', () => {
     admin: [
       '/admin/stats', '/admin/reports', '/admin/associates', '/admin/freelancers?availability_status=all&approval_status=all',
       '/admin/freelancers?search=Thandi&skills=React&min_experience=0&page=1&limit=10', '/admin/associate-requests?status=pending',
-      '/admin/analytics/registration-trends?days=30', '/admin/analytics/cv-upload-trends?days=30', '/admin/analytics/message-trends?days=30',
-      '/admin/analytics/hired-freelancers-trends?days=30', '/admin/analytics/visitor-data?days=30', '/admin/analytics/interview-feedback?timeRange=30',
-      '/admin/analytics/skills-demand', '/admin/analytics/top-skills', '/admin/analytics/user-activity-status',
-      '/admin/analytics/user-communication-activity', '/admin/analytics/user-type-distribution', '/search/skills'
+      '/admin/analytics?days=30', '/search/skills'
     ],
     staff: ['/admin/associate-requests', '/hiring/recent-hires', '/hiring/stats', '/associate-request/requests'],
     associate: ['/associate/profile', '/associate/activity', '/associate/freelancer-requests', '/message/conversations', '/search/skills', '/interview?status=completed',
@@ -289,8 +286,11 @@ describe('every page the web app loads', () => {
     expect(data.accounts).toMatchObject({ total: 4, freelancers: 1, associates: 1 });
     expect(data.hiring).toMatchObject({ requests: 1, requests_answered: 1, interviews_completed: 1, hires: 1 });
     expect(data.messages.last_30d).toBe(22);
-    const [skill] = (await as('admin').get('/admin/analytics/skills-demand')).body.data;
-    expect(skill).toMatchObject({ skill: 'React', count: 1 });
+    const { skills, daily } = (await as('admin').get('/admin/analytics?days=7')).body.data;
+    const [skill] = skills;
+    expect(daily).toHaveLength(7);
+    expect(daily.at(-1).hires).toBe(1);
+    expect(skill).toEqual({ skill: 'React', freelancers: 1, requests: 1 });
   });
 
   it('keeps admin pages away from everyone else', async () => {

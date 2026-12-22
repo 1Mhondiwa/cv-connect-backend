@@ -421,7 +421,7 @@ router.get('/activity', authenticateToken, requireRole(['associate']), async (re
   try {
     const userId = req.user.user_id;
     const result = await db.query(
-      `SELECT activity_date, activity_type, status
+      `SELECT activity_id, activity_date, activity_type, status, details
        FROM "Activity"
        WHERE user_id = $1 AND role = 'associate'
        ORDER BY activity_date DESC
@@ -703,6 +703,7 @@ router.get('/freelancer-requests/:requestId/recommendations', authenticateToken,
          f.hourly_rate,
          u.email,
          u.is_verified,
+         rr.associate_response,
          (
            SELECT COALESCE(
              json_agg(
@@ -728,6 +729,7 @@ router.get('/freelancer-requests/:requestId/recommendations', authenticateToken,
        FROM "Freelancer_Recommendation" fr
        JOIN "Freelancer" f ON fr.freelancer_id = f.freelancer_id
        JOIN "User" u ON f.user_id = u.user_id
+       LEFT JOIN "Request_Response" rr ON rr.request_id = fr.request_id AND rr.freelancer_id = fr.freelancer_id
        WHERE fr.request_id = $1
        ORDER BY fr.is_highlighted DESC, fr.created_at DESC`,
       [requestId]
@@ -735,11 +737,6 @@ router.get('/freelancer-requests/:requestId/recommendations', authenticateToken,
 
     logger.debug(`✅ Found ${recommendationsResult.rowCount} recommendations for request ${requestId}`);
     
-    // Log each recommendation for debugging
-    recommendationsResult.rows.forEach((rec, index) => {
-      logger.debug(`   ${index + 1}. ${rec.first_name} ${rec.last_name} (${rec.headline})`);
-      logger.debug(`      Completed jobs: ${rec.completed_jobs ? rec.completed_jobs.length : 0}`);
-    });
 
     return res.status(200).json({
       success: true,
@@ -861,7 +858,7 @@ router.get('/hired-freelancers', authenticateToken, requireRole(['associate']), 
     const hiredFreelancersResult = await db.query(
       `SELECT 
          h.hire_id,
-         h.created_at as hire_date,
+         h.hire_date,
          h.project_title,
          h.project_description,
          h.agreed_terms,

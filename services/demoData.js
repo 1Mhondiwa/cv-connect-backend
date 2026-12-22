@@ -219,7 +219,7 @@ const seedDemo = async () => {
       await addFile('contracts', file, buildPdf('Contract', text));
       if (signed) await addFile('signed_contracts', file, buildPdf('Signed contract', text));
       await add('Freelancer_Hire', {
-        request_id: requestId, associate_id: associateId, freelancer_id: freelancerId, hire_date: ago(days * 24),
+        request_id: requestId, associate_id: associateId, freelancer_id: freelancerId, hire_date: ago(days * 24), created_at: ago(days * 24),
         project_title: title, project_description: description, agreed_rate: rate, rate_type: type, start_date: day(start),
         expected_end_date: day(end), actual_end_date: status === 'completed' ? day(end) : null, status,
         contract_pdf_path: `/uploads/contracts/${file}`,
