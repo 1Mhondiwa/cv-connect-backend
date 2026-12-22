@@ -20,6 +20,7 @@ const notificationRoutes = require('./routes/notifications');
 
 // Import middleware
 const { visitorTrackingRateLimit } = require('./middleware/visitorTracking');
+const { PRIVATE_FOLDERS, servePrivateFile } = require('./utils/fileLinks');
 
 // Initialize express app
 const app = express();
@@ -70,8 +71,13 @@ app.use('/api/visitor', visitorRoutes);
 app.use('/api/notifications', notificationRoutes);
 
 // Serve static files
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
-app.use('/cv', express.static(path.join(__dirname, 'uploads/cvs')));
+const uploadsRoot = path.join(__dirname, 'uploads');
+app.use('/uploads/profile_images', express.static(path.join(uploadsRoot, 'profile_images')));
+// CVs and contracts need a signed link; nothing else in uploads is served.
+PRIVATE_FOLDERS.forEach((folder) => {
+  app.get(`/uploads/${folder}/:filename`, servePrivateFile(folder, uploadsRoot));
+});
+app.get('/cv/:filename', servePrivateFile('cvs', uploadsRoot));
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
