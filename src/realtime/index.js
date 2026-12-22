@@ -1,19 +1,19 @@
-// realtime/index.js
 // The live connection for messages, notifications and calls. Every socket signs
 // in with the same token as the API, and the server decides which user it
 // belongs to. Nothing a client sends can claim to be someone else.
 const { Server } = require('socket.io');
-const db = require('../config/database');
 const logger = require('../utils/logger');
 const { allowedOrigins } = require('../config/origins');
-const { userFromToken } = require('../middleware/auth');
-const { emitToUsers, userRoom } = require('../utils/liveEvents');
+const accounts = require('../services/accounts');
+const messages = require('../services/messages');
+const { userIdFrom } = require('../utils/tokens');
+const { emitToUsers, setLiveServer, userRoom } = require('../utils/liveEvents');
 const { createCalls } = require('./calls');
 
 const authenticateSocket = async (socket, next) => {
   try {
-    const user = await userFromToken(socket.handshake.auth?.token);
-    if (!user) return next(new Error('Authentication required'));
+    const user = await accounts.findUser(userIdFrom(socket.handshake.auth?.token));
+    if (!user?.is_active) return next(new Error('Authentication required'));
     socket.user = { user_id: user.user_id, user_type: user.user_type };
     return next();
   } catch (error) {
@@ -22,20 +22,14 @@ const authenticateSocket = async (socket, next) => {
   }
 };
 
-// The other person in a conversation, or undefined if this user is not in it.
+// The other person in a conversation, or undefined if this user is not in it
 const findRecipient = async (conversationId, userId) => {
-  const result = await db.query(
-    `SELECT a.user_id AS associate_user_id, f.user_id AS freelancer_user_id
-     FROM "Conversation" c
-     JOIN "Associate" a ON c.associate_id = a.associate_id
-     JOIN "Freelancer" f ON c.freelancer_id = f.freelancer_id
-     WHERE c.conversation_id = $1`,
-    [conversationId]
-  );
-  const conversation = result.rows[0];
-  if (conversation?.associate_user_id === userId) return conversation.freelancer_user_id;
-  if (conversation?.freelancer_user_id === userId) return conversation.associate_user_id;
-  return undefined;
+  try {
+    return messages.peopleIn(await messages.findOwn(userId, conversationId)).find((id) => id !== userId);
+  } catch (error) {
+    if (error.status === 404) return undefined;
+    throw error;
+  }
 };
 
 const registerTyping = (socket) => {
@@ -77,8 +71,7 @@ const attachRealtime = (server) => {
     calls.register(socket);
   });
 
-  // Routes and scheduled jobs push through this.
-  global.io = io;
+  setLiveServer(io);
   return io;
 };
 

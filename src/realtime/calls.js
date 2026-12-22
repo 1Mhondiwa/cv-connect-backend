@@ -1,11 +1,8 @@
-// realtime/calls.js
 // Signaling for interview video calls. Audio and video travel directly between
 // the two people; this only introduces them to each other. A call belongs to
 // one interview and admits exactly the company and the freelancer on it.
-const db = require('../config/database');
+const { CLOSED, findInterview } = require('../services/interviews');
 const logger = require('../utils/logger');
-
-const CLOSED_STATUSES = ['completed', 'cancelled'];
 
 // STUN is enough on most home networks. Strict company networks need a TURN
 // relay, configured through the environment.
@@ -19,19 +16,6 @@ const iceServers = () => {
     });
   }
   return servers;
-};
-
-const findInterview = async (interviewId) => {
-  const result = await db.query(
-    `SELECT i.interview_id, i.interview_type, i.status,
-            a.user_id AS associate_user_id, f.user_id AS freelancer_user_id
-     FROM "Interview" i
-     JOIN "Associate" a ON i.associate_id = a.associate_id
-     JOIN "Freelancer" f ON i.freelancer_id = f.freelancer_id
-     WHERE i.interview_id = $1`,
-    [interviewId]
-  );
-  return result.rows[0];
 };
 
 const createCalls = (io) => {
@@ -75,7 +59,7 @@ const createCalls = (io) => {
           return refuse('Interview not found');
         }
         if (interview.interview_type !== 'video') return refuse('This is not a video interview');
-        if (CLOSED_STATUSES.includes(interview.status)) return refuse('This interview has ended');
+        if (CLOSED.includes(interview.status)) return refuse('This interview has ended');
         if (!socket.connected) return undefined;
 
         if (!calls.has(interviewId)) calls.set(interviewId, new Map());
