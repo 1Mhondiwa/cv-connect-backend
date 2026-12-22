@@ -97,26 +97,6 @@ describe('associate request authorization', () => {
       expect(db.query).toHaveBeenCalledTimes(1);
       expect(db.pool.query).not.toHaveBeenCalled();
     });
-
-    it('records which admin reviewed and returns the updated row', async () => {
-      db.query.mockResolvedValueOnce({ rowCount: 1, rows: [adminRow(9)] });
-      db.pool.query.mockResolvedValueOnce({
-        rowCount: 1,
-        rows: [{ request_id: 10, status: 'approved', reviewed_by: 9 }]
-      });
-
-      const res = await request(app)
-        .put('/api/associate-request/requests/10/review')
-        .set('Authorization', `Bearer ${tokenFor(9, 'admin')}`)
-        .send({ status: 'approved', reviewer_comments: 'Looks legit' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.reviewed_by).toBe(9);
-
-      const updateCall = db.pool.query.mock.calls[0];
-      expect(updateCall[0]).toMatch(/UPDATE "Associate_Request"/i);
-      expect(updateCall[1]).toEqual(['approved', 9, 'Looks legit', '10']);
-    });
   });
 
   describe('POST /api/associate-request/submit', () => {

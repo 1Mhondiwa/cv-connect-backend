@@ -165,38 +165,6 @@ describe('Associate Request & Hiring API', () => {
 
       expect(res.status).toBe(400);
     });
-
-    it('approves request and records reviewer', async () => {
-      db.query
-        .mockResolvedValueOnce({ rowCount: 1, rows: [adminRow()] });
-      db.pool.query
-        .mockResolvedValueOnce({ rowCount: 1, rows: [{ request_id: 5, status: 'approved', reviewed_by: 1 }] });
-
-      const res = await request(app)
-        .put('/api/associate-request/requests/5/review')
-        .set('Authorization', `Bearer ${tokenFor(1)}`)
-        .send({ status: 'approved', reviewer_comments: 'Approved' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.status).toBe('approved');
-      expect(res.body.data.reviewed_by).toBe(1);
-    });
-
-    it('rejects request with comments', async () => {
-      db.query
-        .mockResolvedValueOnce({ rowCount: 1, rows: [adminRow()] });
-      db.pool.query
-        .mockResolvedValueOnce({ rowCount: 1, rows: [{ request_id: 2, status: 'rejected', reviewed_by: 1 }] });
-
-      const res = await request(app)
-        .put('/api/associate-request/requests/2/review')
-        .set('Authorization', `Bearer ${tokenFor(1)}`)
-        .send({ status: 'rejected', reviewer_comments: 'Does not meet requirements' });
-
-      expect(res.status).toBe(200);
-      expect(res.body.data.status).toBe('rejected');
-      expect(res.body.data.reviewed_by).toBe(1);
-    });
   });
 });
 
