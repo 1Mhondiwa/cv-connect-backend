@@ -207,7 +207,6 @@ describe('Interview API', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.data.interview_id).toBe(1);
-      expect(res.body.data.meeting_link).toBeTruthy();
     });
   });
 
@@ -336,7 +335,7 @@ describe('Interview API', () => {
 
   describe('POST /api/interview/feedback', () => {
     it('rejects unauthenticated', async () => {
-      const res = await request(app).post('/api/interview/feedback').send({ interview_id: 1, feedback: 'Good', recommendation: 'hire' });
+      const res = await request(app).post('/api/interview/feedback').send({ interview_id: 1, overall_rating: 4, recommendation: 'hire' });
       expect(res.status).toBe(401);
     });
 
@@ -368,7 +367,7 @@ describe('Interview API', () => {
       const res = await request(app)
         .post('/api/interview/feedback')
         .set('Authorization', `Bearer ${tokenFor(3)}`)
-        .send({ interview_id: 1, feedback: 'Good', recommendation: 'hire', rating: 9 });
+        .send({ interview_id: 1, recommendation: 'hire', overall_rating: 9 });
 
       expect(res.status).toBe(400);
     });
@@ -383,7 +382,7 @@ describe('Interview API', () => {
       const res = await request(app)
         .post('/api/interview/feedback')
         .set('Authorization', `Bearer ${tokenFor(3)}`)
-        .send({ interview_id: 1, feedback: 'Good', recommendation: 'hire' });
+        .send({ interview_id: 1, overall_rating: 4, recommendation: 'hire' });
 
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/completed/i);
@@ -400,7 +399,7 @@ describe('Interview API', () => {
       const res = await request(app)
         .post('/api/interview/feedback')
         .set('Authorization', `Bearer ${tokenFor(3)}`)
-        .send({ interview_id: 1, feedback: 'Good', recommendation: 'hire' });
+        .send({ interview_id: 1, overall_rating: 4, recommendation: 'hire' });
 
       expect(res.status).toBe(400);
       expect(res.body.message).toMatch(/already been submitted/i);
@@ -418,7 +417,7 @@ describe('Interview API', () => {
       const res = await request(app)
         .post('/api/interview/feedback')
         .set('Authorization', `Bearer ${tokenFor(3)}`)
-        .send({ interview_id: 1, feedback: 'Great candidate', recommendation: 'hire', rating: 5 });
+        .send({ interview_id: 1, detailed_feedback: 'Great candidate', recommendation: 'hire', overall_rating: 5 });
 
       expect(res.status).toBe(201);
       expect(res.body.data.feedback_id).toBe(42);
@@ -488,7 +487,8 @@ describe('Interview API', () => {
     });
 
     it('returns feedback summary for freelancer', async () => {
-      db.query.mockResolvedValueOnce({ rowCount: 1, rows: [freelancerRow()] });
+      db.query.mockResolvedValueOnce({ rowCount: 1, rows: [freelancerRow()] })
+        .mockResolvedValueOnce({ rowCount: 0, rows: [] });
 
       const res = await request(app)
         .get('/api/interview/my-feedback')

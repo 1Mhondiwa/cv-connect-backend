@@ -34,15 +34,13 @@ const scheduleInterview = async (req, res) => {
   
   try {
     const userId = req.user.user_id;
-    // Note: duration_minutes and invitation_message are intentionally not
-    // destructured — the Interview INSERT does not persist them (no matching
-    // columns confirmed in the schema). The frontend scheduling modal sends
-    // them, but they are currently ignored server-side.
     const { 
       request_id, 
       freelancer_id, 
       interview_type = 'video',
       scheduled_date,
+      duration_minutes,
+      invitation_message,
       location = null,
       interview_notes = null
     } = req.body;
@@ -82,7 +80,7 @@ const scheduleInterview = async (req, res) => {
 
     // Verify the request belongs to this associate
     const requestResult = await client.query(
-      `SELECT r.*, a.associate_id, a.user_id as associate_user_id
+      `SELECT r.*, a.associate_id, a.company_name, a.contact_person, a.user_id as associate_user_id
        FROM "Associate_Freelancer_Request" r
        JOIN "Associate" a ON r.associate_id = a.associate_id
        WHERE r.request_id = $1`,
@@ -123,8 +121,8 @@ const scheduleInterview = async (req, res) => {
 
     // Check if there's already a scheduled interview for this request and freelancer
     const existingInterviewResult = await client.query(
-      'SELECT * FROM "Interview" WHERE request_id = $1 AND freelancer_id = $2 AND status IN ($3, $4)',
-      [request_id, freelancer_id, 'scheduled', 'in_progress']
+      'SELECT * FROM "Interview" WHERE request_id = $1 AND freelancer_id = $2 AND status IN ($3, $4, $5)',
+      [request_id, freelancer_id, 'scheduled', 'accepted', 'in_progress']
     );
 
     if (existingInterviewResult.rowCount > 0) {
@@ -135,21 +133,12 @@ const scheduleInterview = async (req, res) => {
       });
     }
 
-    // Generate meeting link for video interviews
-    let meetingLink = null;
-    if (interview_type === 'video') {
-      // Use Daily.co for reliable video calls
-      // Generate a unique room name
-      const roomName = `cvconnect-${Date.now()}-${Math.random().toString(36).substring(2, 8)}`;
-      meetingLink = roomName;
-    }
-
     // Create the interview record
     const interviewResult = await client.query(
       `INSERT INTO "Interview" 
        (request_id, associate_id, freelancer_id, interview_type, scheduled_date, 
-        location, notes)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+        location, interview_notes, duration_minutes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        RETURNING interview_id`,
       [
         request_id, 
@@ -158,7 +147,8 @@ const scheduleInterview = async (req, res) => {
         interview_type,
         scheduled_date,
         location,
-        interview_notes
+        interview_notes,
+        duration_minutes || 60
       ]
     );
 
@@ -192,7 +182,8 @@ const scheduleInterview = async (req, res) => {
           interview_type,
           scheduled_date,
           job_title: request.title,
-          associate_name: request.contact_person || 'Associate'
+          associate_name: request.company_name || request.contact_person,
+          invitation_message
         });
 
         // Send notification via WebSocket if available
@@ -206,7 +197,7 @@ const scheduleInterview = async (req, res) => {
           freelancer_user_id,
           new Date(scheduled_date),
           request.title,
-          request.contact_person || 'Associate'
+          request.company_name || request.contact_person
         );
 
         logger.debug(`Interview notifications created for freelancer ${freelancer_user_id}`);
@@ -225,7 +216,6 @@ const scheduleInterview = async (req, res) => {
       message: 'Interview scheduled successfully',
       data: {
         interview_id: interviewId,
-        meeting_link: meetingLink,
         scheduled_date: scheduled_date,
         interview_type: interview_type
       }
@@ -312,7 +302,7 @@ const getInterviews = async (req, res) => {
         query = `
           SELECT 
             i.*,
-            a.industry as associate_company,
+            COALESCE(a.company_name, a.industry) as associate_company,
             a.contact_person as associate_contact,
             r.title as request_title,
             r.description as request_description
@@ -329,7 +319,7 @@ const getInterviews = async (req, res) => {
         query = `
           SELECT 
             i.*,
-            a.industry as associate_company,
+            COALESCE(a.company_name, a.industry) as associate_company,
             a.contact_person as associate_contact,
             r.title as request_title,
             r.description as request_description
@@ -509,23 +499,26 @@ const submitFeedback = async (req, res) => {
       interview_id,
       technical_skills_rating,
       communication_rating,
-      rating,
-      feedback,
+      cultural_fit_rating,
+      overall_rating,
+      strengths,
+      areas_for_improvement,
+      detailed_feedback,
       recommendation
     } = req.body;
 
     logger.debug(`${userType} ${userId} submitting feedback for interview ${interview_id}`);
 
     // Validate required fields
-    if (!interview_id || !feedback || !recommendation) {
+    if (!interview_id || !overall_rating || !recommendation) {
       return res.status(400).json({
         success: false,
-        message: 'Interview ID, feedback, and recommendation are required'
+        message: 'Interview ID, overall rating, and recommendation are required'
       });
     }
 
     // Validate ratings (1-5)
-    const ratings = [technical_skills_rating, communication_rating, rating];
+    const ratings = [technical_skills_rating, communication_rating, cultural_fit_rating, overall_rating];
     for (const r of ratings) {
       if (r && (r < 1 || r > 5)) {
         return res.status(400).json({
@@ -596,7 +589,7 @@ const submitFeedback = async (req, res) => {
 
     // Check if feedback already exists from this user
     const existingFeedbackResult = await client.query(
-      'SELECT * FROM "Interview_Feedback" WHERE interview_id = $1 AND reviewer_id = $2',
+      'SELECT * FROM "Interview_Feedback" WHERE interview_id = $1 AND evaluator_id = $2',
       [interview_id, userId]
     );
 
@@ -611,9 +604,9 @@ const submitFeedback = async (req, res) => {
     // Insert feedback
     const feedbackResult = await client.query(
       `INSERT INTO "Interview_Feedback" 
-       (interview_id, reviewer_id, evaluator_type, technical_skills_rating, 
-        communication_rating, rating, feedback, recommendation)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       (interview_id, evaluator_id, evaluator_type, technical_skills_rating, communication_rating,
+        cultural_fit_rating, overall_rating, strengths, areas_for_improvement, detailed_feedback, recommendation)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
        RETURNING feedback_id`,
       [
         interview_id,
@@ -621,8 +614,11 @@ const submitFeedback = async (req, res) => {
         userType,
         technical_skills_rating || null,
         communication_rating || null,
-        rating || null,
-        feedback,
+        cultural_fit_rating || null,
+        overall_rating,
+        strengths || null,
+        areas_for_improvement || null,
+        detailed_feedback || null,
         recommendation
       ]
     );
@@ -732,6 +728,16 @@ const updateInterviewStatus = async (req, res) => {
         success: false,
         message: 'Interview not found or access denied'
       });
+    }
+
+    // Only the company starts and finishes an interview, and a finished one stays finished.
+    if (userType === 'freelancer' && status !== 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ success: false, message: 'Only the company can start or finish an interview' });
+    }
+    if (['completed', 'cancelled'].includes(interviewResult.rows[0].status)) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ success: false, message: 'This interview is already closed' });
     }
 
     // Update interview status and notes

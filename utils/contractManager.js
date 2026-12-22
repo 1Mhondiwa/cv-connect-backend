@@ -11,25 +11,16 @@ const updateExpiredContracts = async () => {
   try {
     logger.debug('Checking for expired contracts...');
     
-    // Call the database function to update expired contracts
-    const result = await db.query('SELECT update_expired_contracts() as updated_count');
-    const updatedCount = parseInt(result.rows[0].updated_count);
+    const result = await db.query(
+      `UPDATE "Freelancer_Hire"
+       SET status = 'completed', actual_end_date = expected_end_date
+       WHERE status = 'active' AND expected_end_date < CURRENT_DATE
+       RETURNING hire_id`
+    );
+    const updatedCount = result.rowCount;
     
     if (updatedCount > 0) {
       logger.info(`Updated ${updatedCount} expired contracts to completed status`);
-      
-      // Log activity for each updated contract (optional - for audit trail)
-      const expiredContracts = await db.query(
-        `SELECT hire_id, freelancer_id, associate_id, project_title, expected_end_date
-         FROM "Freelancer_Hire" 
-         WHERE status = 'completed' 
-         AND actual_end_date = CURRENT_DATE
-         AND expected_end_date < CURRENT_DATE`
-      );
-      
-      for (const contract of expiredContracts.rows) {
-        logger.debug(`Contract ${contract.hire_id} for freelancer ${contract.freelancer_id} marked as completed`);
-      }
     } else {
       logger.debug('No expired contracts found');
     }

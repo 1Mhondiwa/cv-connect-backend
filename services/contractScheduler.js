@@ -36,11 +36,9 @@ class ContractScheduler {
         logger.error('Scheduled contract expiration check failed:', error);
       }
     }, {
-      scheduled: false, // Don't start immediately
       timezone: 'UTC'
     });
 
-    this.job.start();
     this.isRunning = true;
     
     logger.info('Contract expiration scheduler started - runs daily at 2:00 AM UTC');
@@ -68,7 +66,7 @@ class ContractScheduler {
   getStatus() {
     return {
       isRunning: this.isRunning,
-      nextRun: this.job ? this.job.nextDate() : null
+      nextRun: this.job ? this.job.getNextRun() : null
     };
   }
 

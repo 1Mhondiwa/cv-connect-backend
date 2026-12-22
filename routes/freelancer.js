@@ -1,16 +1,17 @@
 // routes/freelancer.js
 const express = require('express');
 const router = express.Router();
-const { authenticateToken, requireRole, authenticateTokenSSE } = require('../middleware/auth');
+const { authenticateToken, requireRole } = require('../middleware/auth');
 const { validateFreelancerProfile } = require('../middleware/validation');
 const { uploadCV, uploadProfileImage, uploadSignedContract } = require('../middleware/upload');
 const cvParser = require('../services/cvParser');
 const { syncCVDataWithProfile } = require('../utils/profileSync');
-const fs = require('fs-extra');
 const path = require('path');
 const db = require('../config/database');
-const { signCvFilename, signUploadPath, withSignedContracts, withSignedCv } = require('../utils/fileLinks');
+const { removeFile, removeUpload } = require('../utils/fileStore');
+const { signUploadPath, withSignedContracts, withSignedCv } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
+const { emitToUsers } = require('../utils/liveEvents');
 const { logActivity } = require('../utils/activityLogger');
 
 // Get freelancer profile
@@ -142,7 +143,8 @@ router.get('/profile', authenticateToken, requireRole(['freelancer']), async (re
            h.agreed_rate,
            h.rate_type,
            h.start_date,
-           h.end_date,
+           h.expected_end_date,
+           h.actual_end_date,
            h.status,
            a.contact_person as company_contact,
            a.industry as company_industry,
@@ -150,7 +152,7 @@ router.get('/profile', authenticateToken, requireRole(['freelancer']), async (re
          FROM "Freelancer_Hire" h
          LEFT JOIN "Associate" a ON h.associate_id = a.associate_id
          WHERE h.freelancer_id = $1 AND h.status = 'completed'
-         ORDER BY h.end_date DESC, h.created_at DESC`,
+         ORDER BY h.actual_end_date DESC NULLS LAST, h.created_at DESC`,
         [freelancerId]
       );
       logger.debug('Completed jobs query result:', completedJobsResult.rowCount, 'rows');
@@ -308,7 +310,7 @@ router.post('/cv/upload', authenticateToken, requireRole(['freelancer']), upload
     
     if (freelancerResult.rowCount === 0) {
       // Delete the uploaded file since we can't use it
-      fs.unlinkSync(req.file.path);
+      await removeUpload(req.file);
       
       return res.status(404).json({
         success: false,
@@ -326,10 +328,7 @@ router.post('/cv/upload', authenticateToken, requireRole(['freelancer']), upload
     
     if (existingCVResult.rowCount > 0) {
       // Delete the old file
-      const oldFilePath = path.join('./uploads/cvs', existingCVResult.rows[0].stored_filename);
-      if (fs.existsSync(oldFilePath)) {
-        fs.unlinkSync(oldFilePath);
-      }
+      await removeFile('cvs', existingCVResult.rows[0].stored_filename);
       
       // Delete the old record
       await db.query(
@@ -341,7 +340,7 @@ router.post('/cv/upload', authenticateToken, requireRole(['freelancer']), upload
     // Parse the CV
     let parsedData = {};
     try {
-      parsedData = await cvParser.parseCV(req.file.path);
+      parsedData = await cvParser.parseCV(req.file.buffer, req.file.filename);
       
       // Assign IDs to work experience and education entries for editing
       if (parsedData.work_experience && parsedData.work_experience.length > 0) {
@@ -488,8 +487,7 @@ router.post('/cv/upload', authenticateToken, requireRole(['freelancer']), upload
       file: {
         originalname: req.file.originalname,
         filename: req.file.filename,
-        size: req.file.size,
-        path: req.file.path
+        size: req.file.size
       },
       parsed_data: parsedData
     });
@@ -502,13 +500,7 @@ router.post('/cv/upload', authenticateToken, requireRole(['freelancer']), upload
     logger.error('========================');
     
     // Delete the uploaded file if there was an error
-    if (req.file && req.file.path) {
-      try {
-        fs.unlinkSync(req.file.path);
-      } catch (unlinkError) {
-        logger.error('Failed to delete uploaded file:', unlinkError.message);
-      }
-    }
+    await removeUpload(req.file);
     
     return res.status(500).json({
       success: false,
@@ -542,7 +534,7 @@ router.post('/profile-image', authenticateToken, requireRole(['freelancer']), up
     
     if (freelancerResult.rowCount === 0) {
       // Delete the uploaded file
-      fs.unlinkSync(req.file.path);
+      await removeUpload(req.file);
       
       return res.status(404).json({
         success: false,
@@ -555,10 +547,7 @@ router.post('/profile-image', authenticateToken, requireRole(['freelancer']), up
     
     // Delete old image if it exists
     if (oldImageUrl) {
-      const oldImagePath = path.join(__dirname, '..', oldImageUrl);
-      if (fs.existsSync(oldImagePath)) {
-        fs.unlinkSync(oldImagePath);
-      }
+      await removeFile('profile_images', oldImageUrl);
     }
     
     // Update freelancer with new image URL
@@ -577,9 +566,7 @@ router.post('/profile-image', authenticateToken, requireRole(['freelancer']), up
     logger.error('Profile image upload error:', error);
     
     // Delete the uploaded file if there was an error
-    if (req.file && req.file.path) {
-      fs.unlinkSync(req.file.path);
-    }
+    await removeUpload(req.file);
     
     return res.status(500).json({
       success: false,
@@ -612,10 +599,7 @@ router.delete('/profile-image', authenticateToken, requireRole(['freelancer']), 
     
     // Delete image file if it exists
     if (imageUrl) {
-      const imagePath = path.join(__dirname, '..', imageUrl);
-      if (fs.existsSync(imagePath)) {
-        fs.unlinkSync(imagePath);
-      }
+      await removeFile('profile_images', imageUrl);
       
       // Update freelancer record
       await db.query(
@@ -1677,15 +1661,7 @@ router.put('/availability', authenticateToken, requireRole(['freelancer']), asyn
       details: `Changed availability to ${availability_status}`
     });
 
-    // Emit real-time update event for web frontend
-    // This will be handled by the server to notify connected clients
-    if (req.app.locals.io) {
-      req.app.locals.io.emit('availability_updated', {
-        freelancer_id: freelancerId,
-        user_id: userId,
-        availability_status: availability_status
-      });
-    }
+    emitToUsers([userId], 'availability_updated', { user_id: userId, availability_status });
 
     return res.status(200).json({
       success: true,
@@ -1699,116 +1675,6 @@ router.put('/availability', authenticateToken, requireRole(['freelancer']), asyn
       message: 'Internal server error',
       error: error.message
     });
-  }
-});
-
-// SSE endpoint for real-time availability updates
-// Handle preflight requests for SSE endpoints
-router.options('/availability/stream', (req, res) => {
-  res.header('Access-Control-Allow-Origin', process.env.CLIENT_URL || 'https://cv-connect-app.vercel.app');
-  res.header('Access-Control-Allow-Credentials', 'true');
-  res.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
-  res.status(200).send();
-});
-
-router.get('/availability/stream', authenticateTokenSSE, requireRole(['freelancer']), async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    
-    // Set headers for SSE with comprehensive CORS support
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': process.env.CLIENT_URL || 'https://cv-connect-app.vercel.app',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept'
-    });
-
-    // Send initial connection message
-    res.write('data: {"type": "connected", "message": "SSE connection established"}\n\n');
-
-    // Store the response object for later use
-    if (!req.app.locals.sseConnections) {
-      req.app.locals.sseConnections = new Map();
-    }
-    req.app.locals.sseConnections.set(userId, res);
-
-    // Handle client disconnect
-    req.on('close', () => {
-      req.app.locals.sseConnections.delete(userId);
-      logger.debug(`SSE connection closed for user ${userId}`);
-    });
-
-    // Keep connection alive
-    const keepAlive = setInterval(() => {
-      res.write('data: {"type": "ping"}\n\n');
-    }, 30000); // Send ping every 30 seconds
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-    });
-
-  } catch (error) {
-    logger.error('SSE connection error:', error);
-    res.end();
-  }
-});
-
-// Handle preflight requests for activity stream SSE endpoint
-router.options('/activity/stream', (req, res) => {
-  res.header('Access-Control-Allow-Origin', process.env.CLIENT_URL || 'https://cv-connect-app.vercel.app');
-  res.header('Access-Control-Allow-Credentials', 'true');
-  res.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, Accept');
-  res.status(200).send();
-});
-
-// SSE endpoint for real-time activity updates
-router.get('/activity/stream', authenticateTokenSSE, requireRole(['freelancer']), async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    
-    // Set headers for SSE with comprehensive CORS support
-    res.writeHead(200, {
-      'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache',
-      'Connection': 'keep-alive',
-      'Access-Control-Allow-Origin': process.env.CLIENT_URL || 'https://cv-connect-app.vercel.app',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, Accept'
-    });
-
-    // Send initial connection message
-    res.write('data: {"type": "connected", "message": "Activity SSE connection established"}\n\n');
-
-    // Store the response object for later use
-    if (!req.app.locals.activityConnections) {
-      req.app.locals.activityConnections = new Map();
-    }
-    req.app.locals.activityConnections.set(userId, res);
-
-    // Handle client disconnect
-    req.on('close', () => {
-      req.app.locals.activityConnections.delete(userId);
-      logger.debug(`Activity SSE connection closed for user ${userId}`);
-    });
-
-    // Keep connection alive
-    const keepAlive = setInterval(() => {
-      res.write('data: {"type": "ping"}\n\n');
-    }, 30000); // Send ping every 30 seconds
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-    });
-
-  } catch (error) {
-    logger.error('Activity SSE connection error:', error);
-    res.end();
   }
 });
 
@@ -1906,7 +1772,8 @@ router.get('/hiring/history', authenticateToken, requireRole(['freelancer']), as
          h.agreed_rate,
          h.rate_type,
          h.start_date,
-         h.end_date,
+         h.expected_end_date,
+         h.actual_end_date,
          h.status,
          h.contract_pdf_path,
          h.signed_contract_pdf_path,
@@ -1963,7 +1830,7 @@ router.post('/contract/:hireId/upload-signed', authenticateToken, requireRole(['
     
     if (freelancerResult.rowCount === 0) {
       // Delete the uploaded file since we can't use it
-      fs.unlinkSync(req.file.path);
+      await removeUpload(req.file);
       
       return res.status(404).json({
         success: false,
@@ -1981,7 +1848,7 @@ router.post('/contract/:hireId/upload-signed', authenticateToken, requireRole(['
     
     if (hireResult.rowCount === 0) {
       // Delete the uploaded file
-      fs.unlinkSync(req.file.path);
+      await removeUpload(req.file);
       
       return res.status(404).json({
         success: false,
@@ -1993,10 +1860,7 @@ router.post('/contract/:hireId/upload-signed', authenticateToken, requireRole(['
     
     // Delete old signed contract if it exists
     if (hireRecord.signed_contract_pdf_path) {
-      const oldFilePath = path.join('./uploads/signed_contracts', path.basename(hireRecord.signed_contract_pdf_path));
-      if (fs.existsSync(oldFilePath)) {
-        fs.unlinkSync(oldFilePath);
-      }
+      await removeFile('signed_contracts', path.basename(hireRecord.signed_contract_pdf_path));
     }
     
     // Update the hire record with new signed contract
@@ -2022,9 +1886,7 @@ router.post('/contract/:hireId/upload-signed', authenticateToken, requireRole(['
     logger.error('Upload signed contract error:', error);
     
     // Clean up uploaded file on error
-    if (req.file && fs.existsSync(req.file.path)) {
-      fs.unlinkSync(req.file.path);
-    }
+    await removeUpload(req.file);
     
     return res.status(500).json({
       success: false,

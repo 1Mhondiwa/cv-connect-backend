@@ -1,5 +1,6 @@
 // routes/interview.js
 const express = require('express');
+const db = require('../config/database');
 const router = express.Router();
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const logger = require('../utils/logger');
@@ -34,18 +35,35 @@ router.get('/my-feedback', authenticateToken, requireRole(['freelancer']), async
     
     logger.debug(`🎯 Freelancer ${freelancerUserId} requesting their interview feedback`);
 
-    // For now, return empty feedback since Interview_Feedback table structure doesn't match expected columns
-    const interviews = [];
-    const feedbackSummary = {
-      totalInterviews: 0,
-      feedbackReceived: 0,
-      averageRating: 0,
-      hireRecommendations: 0,
-      maybeRecommendations: 0,
-      noHireRecommendations: 0
-    };
+    const result = await db.query(
+      `SELECT i.interview_id, i.interview_type, i.scheduled_date, i.status,
+              r.title AS request_title, a.company_name, a.contact_person AS associate_name, a.industry,
+              fb.feedback_id, fb.technical_skills_rating, fb.communication_rating, fb.cultural_fit_rating,
+              fb.overall_rating, fb.strengths, fb.areas_for_improvement, fb.detailed_feedback,
+              fb.recommendation, fb.submitted_at AS feedback_date
+       FROM "Interview" i
+       JOIN "Freelancer" f ON i.freelancer_id = f.freelancer_id
+       JOIN "Associate" a ON i.associate_id = a.associate_id
+       JOIN "Associate_Freelancer_Request" r ON i.request_id = r.request_id
+       LEFT JOIN "Interview_Feedback" fb ON fb.interview_id = i.interview_id AND fb.evaluator_type = 'associate'
+       WHERE f.user_id = $1 AND i.status = 'completed'
+       ORDER BY i.scheduled_date DESC`,
+      [freelancerUserId]
+    );
 
-    logger.debug(`✅ Found 0 interviews with feedback for freelancer ${freelancerUserId}`);
+    const interviews = result.rows;
+    const received = interviews.filter((interview) => interview.feedback_id);
+    const recommended = (value) => received.filter((interview) => interview.recommendation === value).length;
+    const feedbackSummary = {
+      totalInterviews: interviews.length,
+      feedbackReceived: received.length,
+      averageRating: received.length
+        ? Number((received.reduce((sum, interview) => sum + interview.overall_rating, 0) / received.length).toFixed(1))
+        : 0,
+      hireRecommendations: recommended('hire'),
+      maybeRecommendations: recommended('maybe'),
+      noHireRecommendations: recommended('no_hire')
+    };
 
     return res.status(200).json({
       success: true,

@@ -3,38 +3,7 @@ const db = require('../config/database');
 const logger = require('../utils/logger');
 const { logActivity } = require('../utils/activityLogger');
 const { updateExpiredContracts, checkFreelancerAvailability } = require('../utils/contractManager');
-const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
-
-// Configure multer for PDF uploads
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const uploadDir = path.join(__dirname, '..', 'uploads', 'contracts');
-    if (!fs.existsSync(uploadDir)) {
-      fs.mkdirSync(uploadDir, { recursive: true });
-    }
-    cb(null, uploadDir);
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    cb(null, `contract-${uniqueSuffix}.pdf`);
-  }
-});
-
-const upload = multer({
-  storage: storage,
-  limits: {
-    fileSize: 10 * 1024 * 1024 // 10MB limit
-  },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype === 'application/pdf') {
-      cb(null, true);
-    } else {
-      cb(new Error('Only PDF files are allowed'), false);
-    }
-  }
-});
+const { removeUpload } = require('../utils/fileStore');
 
 // Associate hires a freelancer
 const hireFreelancer = async (req, res) => {
@@ -90,6 +59,7 @@ const hireFreelancer = async (req, res) => {
 
     if (requestResult.rowCount === 0) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       return res.status(404).json({
         success: false,
         message: 'Request not found'
@@ -100,6 +70,7 @@ const hireFreelancer = async (req, res) => {
     
     if (request.associate_user_id !== userId) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       return res.status(403).json({
         success: false,
         message: 'Access denied - this request does not belong to you'
@@ -114,6 +85,7 @@ const hireFreelancer = async (req, res) => {
 
     if (recommendationResult.rowCount === 0) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       return res.status(400).json({
         success: false,
         message: 'This freelancer was not recommended for this request'
@@ -134,6 +106,7 @@ const hireFreelancer = async (req, res) => {
 
     if (existingHireResult.rowCount > 0) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       return res.status(400).json({
         success: false,
         message: 'This freelancer is already hired for this request'
@@ -145,6 +118,7 @@ const hireFreelancer = async (req, res) => {
     
     if (!freelancerAvailability.success) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       return res.status(500).json({
         success: false,
         message: 'Error checking freelancer availability',
@@ -154,6 +128,7 @@ const hireFreelancer = async (req, res) => {
 
     if (!freelancerAvailability.is_available && freelancerAvailability.active_contracts.length > 0) {
       await client.query('ROLLBACK');
+      await removeUpload(req.file);
       const activeContract = freelancerAvailability.active_contracts[0];
       return res.status(400).json({
         success: false,
@@ -184,28 +159,13 @@ const hireFreelancer = async (req, res) => {
 
     const hireId = hireResult.rows[0].hire_id;
 
-    // Update the request response to 'hired'
     await client.query(
-      `UPDATE "Request_Response" 
-       SET associate_response = 'hired', response_date = CURRENT_TIMESTAMP
-       WHERE request_id = $1 AND freelancer_id = $2`,
+      `INSERT INTO "Request_Response" (request_id, freelancer_id, associate_response)
+       VALUES ($1, $2, 'hired')
+       ON CONFLICT (request_id, freelancer_id) DO UPDATE
+       SET associate_response = 'hired', response_date = CURRENT_TIMESTAMP`,
       [request_id, freelancer_id]
     );
-
-    // If no response exists, create one
-    const responseCheck = await client.query(
-      'SELECT * FROM "Freelancer_Response" WHERE request_id = $1 AND freelancer_id = $2',
-      [request_id, freelancer_id]
-    );
-
-    if (responseCheck.rowCount === 0) {
-      await client.query(
-        `INSERT INTO "Request_Response" 
-         (request_id, freelancer_id, associate_response, response_date)
-         VALUES ($1, $2, 'hired', CURRENT_TIMESTAMP)`,
-        [request_id, freelancer_id]
-      );
-    }
 
     // Log the activity
     await logActivity({
@@ -232,6 +192,7 @@ const hireFreelancer = async (req, res) => {
 
   } catch (error) {
     logger.error('Hire freelancer error:', error);
+    await removeUpload(req.file);
     
     if (client) {
       try {
@@ -371,7 +332,6 @@ module.exports = {
   hireFreelancer,
   getRecentHires,
   getHiringStats,
-  checkExpiredContracts,
-  upload
+  checkExpiredContracts
 };
 

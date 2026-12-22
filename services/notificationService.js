@@ -65,7 +65,8 @@ class NotificationService {
     interview_type,
     scheduled_date,
     job_title,
-    associate_name
+    associate_name,
+    invitation_message
   }) {
     const notificationData = {
       interview_id,
@@ -80,7 +81,7 @@ class NotificationService {
       user_id: freelancer_user_id,
       notification_type: 'interview_scheduled',
       title: 'New Interview Scheduled',
-      message: `${associate_name} has scheduled a ${interview_type} interview with you for "${job_title}" on ${new Date(scheduled_date).toLocaleDateString()} at ${new Date(scheduled_date).toLocaleTimeString()}`,
+      message: `${associate_name} has scheduled a ${interview_type.replace('_', ' ')} interview with you for "${job_title}".${invitation_message ? ` "${invitation_message}"` : ''}`,
       data: notificationData
     });
 

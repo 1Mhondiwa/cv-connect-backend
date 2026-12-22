@@ -4,10 +4,9 @@ const router = express.Router();
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { uploadProfileImage } = require('../middleware/upload');
 const db = require('../config/database');
+const { removeFile, removeUpload } = require('../utils/fileStore');
 const { withSignedContracts } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
-const fs = require('fs-extra');
-const path = require('path');
 const { logActivity } = require('../utils/activityLogger');
 const bcrypt = require('bcryptjs');
 const { validatePassword } = require('../utils/passwordValidator');
@@ -146,7 +145,7 @@ router.post('/profile-image', authenticateToken, requireRole(['associate']), upl
       [userId]
     );
     if (associateResult.rowCount === 0) {
-      fs.unlinkSync(req.file.path);
+      await removeUpload(req.file);
       return res.status(404).json({
         success: false,
         message: 'Associate profile not found'
@@ -156,10 +155,7 @@ router.post('/profile-image', authenticateToken, requireRole(['associate']), upl
     const oldImageUrl = associateResult.rows[0].profile_picture_url;
     // Delete old image if it exists
     if (oldImageUrl) {
-      const oldImagePath = path.join(__dirname, '..', oldImageUrl);
-      if (fs.existsSync(oldImagePath)) {
-        fs.unlinkSync(oldImagePath);
-      }
+      await removeFile('profile_images', oldImageUrl);
     }
     // Update associate with new image URL
     const imageUrl = `/uploads/profile_images/${req.file.filename}`;
@@ -174,9 +170,7 @@ router.post('/profile-image', authenticateToken, requireRole(['associate']), upl
     });
   } catch (error) {
     logger.error('Associate profile image upload error:', error);
-    if (req.file && req.file.path) {
-      fs.unlinkSync(req.file.path);
-    }
+    await removeUpload(req.file);
     return res.status(500).json({
       success: false,
       message: 'Internal server error',
@@ -204,10 +198,7 @@ router.delete('/profile-image', authenticateToken, requireRole(['associate']), a
     const imageUrl = associateResult.rows[0].profile_picture_url;
     // Delete image file if it exists
     if (imageUrl) {
-      const imagePath = path.join(__dirname, '..', imageUrl);
-      if (fs.existsSync(imagePath)) {
-        fs.unlinkSync(imagePath);
-      }
+      await removeFile('profile_images', imageUrl);
       // Update associate record
       await db.query(
         'UPDATE "Associate" SET profile_picture_url = NULL WHERE associate_id = $1',
@@ -228,6 +219,10 @@ router.delete('/profile-image', authenticateToken, requireRole(['associate']), a
   }
 });
 
+// Skills arrive as a list, or as text separated by commas
+const toSkillList = (skills) =>
+  (Array.isArray(skills) ? skills : String(skills).split(',')).map((skill) => skill.trim()).filter(Boolean);
+
 // Create job posting
 router.post('/job', authenticateToken, requireRole(['associate']), async (req, res) => {
   try {
@@ -239,8 +234,7 @@ router.post('/job', authenticateToken, requireRole(['associate']), async (req, r
       required_yrs_experience,
       job_type,
       work_mode,
-      deadline,
-      categories = []
+      deadline
     } = req.body;
     
     if (!title || !description || !required_skills || !job_type || !work_mode || !deadline) {
@@ -283,7 +277,7 @@ router.post('/job', authenticateToken, requireRole(['associate']), async (req, r
         associateId,
         title,
         description,
-        required_skills,
+        toSkillList(required_skills),
         required_yrs_experience,
         job_type,
         work_mode,
@@ -292,16 +286,6 @@ router.post('/job', authenticateToken, requireRole(['associate']), async (req, r
     );
     
     const jobId = jobResult.rows[0].job_id;
-    
-    // Add job categories if provided
-    if (categories.length > 0) {
-      for (const categoryId of categories) {
-        await db.query(
-          'INSERT INTO "Job_Category" (job_post_id, category_id) VALUES ($1, $2)',
-          [jobId, categoryId]
-        );
-      }
-    }
     
     // After successful job posting
     await logActivity({
@@ -647,7 +631,7 @@ router.get('/freelancer-requests', authenticateToken, requireRole(['associate'])
          SELECT 
            request_id, 
            COUNT(*) as resp_count
-         FROM "Freelancer_Response"
+         FROM "Request_Response"
          GROUP BY request_id
        ) resp_counts ON r.request_id = resp_counts.request_id
        WHERE r.associate_id = $1
@@ -728,11 +712,12 @@ router.get('/freelancer-requests/:requestId/recommendations', authenticateToken,
                  'agreed_rate', h.agreed_rate,
                  'rate_type', h.rate_type,
                  'start_date', h.start_date,
-                 'end_date', h.end_date,
+                 'expected_end_date', h.expected_end_date,
+                 'actual_end_date', h.actual_end_date,
                  'status', h.status,
                  'company_contact', a.contact_person,
                  'company_industry', a.industry
-               ) ORDER BY h.end_date DESC
+               ) ORDER BY h.actual_end_date DESC NULLS LAST
              ),
              '[]'::json
            )
@@ -816,29 +801,15 @@ router.post('/freelancer-requests/:requestId/respond', authenticateToken, requir
       });
     }
 
-    // Check if response already exists
-    const existingResponse = await db.query(
-      'SELECT freelancer_response_id FROM "Freelancer_Response" WHERE request_id = $1 AND freelancer_id = $2',
-      [requestId, freelancer_id]
+    await db.query(
+      `INSERT INTO "Request_Response" (request_id, freelancer_id, associate_response, associate_notes)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (request_id, freelancer_id) DO UPDATE
+       SET associate_response = EXCLUDED.associate_response,
+           associate_notes = EXCLUDED.associate_notes,
+           response_date = CURRENT_TIMESTAMP`,
+      [requestId, freelancer_id, response, notes]
     );
-
-    if (existingResponse.rowCount > 0) {
-      // Update existing response
-      await db.query(
-        `UPDATE "Freelancer_Response" 
-         SET associate_response = $1, associate_notes = $2, response_date = CURRENT_TIMESTAMP
-         WHERE request_id = $3 AND freelancer_id = $4`,
-        [response, notes, requestId, freelancer_id]
-      );
-    } else {
-      // Create new response
-      await db.query(
-        `INSERT INTO "Freelancer_Response" 
-         (request_id, freelancer_id, associate_response, associate_notes)
-         VALUES ($1, $2, $3, $4)`,
-        [requestId, freelancer_id, response, notes]
-      );
-    }
 
     // Log the activity
     await logActivity({
@@ -897,7 +868,8 @@ router.get('/hired-freelancers', authenticateToken, requireRole(['associate']), 
          h.agreed_rate,
          h.rate_type,
          h.start_date,
-         h.end_date,
+         h.expected_end_date,
+         h.actual_end_date,
          h.status,
          h.contract_pdf_path,
          h.signed_contract_pdf_path,

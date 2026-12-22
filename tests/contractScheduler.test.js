@@ -12,7 +12,7 @@ describe('contractScheduler', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     if (scheduler.isRunning) scheduler.stop();
-    job = { start: jest.fn(), stop: jest.fn(), nextDate: jest.fn(() => '2026-12-09T02:00:00Z') };
+    job = { stop: jest.fn(), getNextRun: jest.fn(() => '2026-12-09T02:00:00Z') };
     cron.schedule.mockReturnValue(job);
   });
 
@@ -20,8 +20,7 @@ describe('contractScheduler', () => {
     scheduler.start();
     expect(cron.schedule).toHaveBeenCalledTimes(1);
     expect(cron.schedule.mock.calls[0][0]).toBe('0 2 * * *');
-    expect(cron.schedule.mock.calls[0][2]).toMatchObject({ scheduled: false, timezone: 'UTC' });
-    expect(job.start).toHaveBeenCalled();
+    expect(cron.schedule.mock.calls[0][2]).toMatchObject({ timezone: 'UTC' });
     expect(scheduler.getStatus().isRunning).toBe(true);
   });
 

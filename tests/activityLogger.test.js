@@ -29,7 +29,7 @@ const insertResult = (overrides = {}) => ({
 describe('logActivity', () => {
   beforeEach(() => {
     db.query.mockReset();
-    delete global.app;
+    delete global.io;
   });
 
   test('inserts the activity and returns the inserted row', async () => {
@@ -73,22 +73,15 @@ describe('logActivity', () => {
     expect(db.query.mock.calls[0][1][4]).toBeNull();
   });
 
-  test('broadcasts to the user SSE connection when available', async () => {
+  test('pushes the activity to the user who did it', async () => {
     db.query.mockResolvedValueOnce(insertResult());
-
-    const write = jest.fn();
-    global.app = {
-      locals: {
-        activityConnections: new Map([[7, { write }]]),
-      },
-    };
+    const emit = jest.fn();
+    global.io = { to: jest.fn(() => ({ emit })) };
 
     await logActivity(baseActivity);
 
-    expect(write).toHaveBeenCalledTimes(1);
-    const payload = JSON.parse(write.mock.calls[0][0].replace('data: ', '').trim());
-    expect(payload.type).toBe('new_activity');
-    expect(payload.activity).toEqual({
+    expect(global.io.to).toHaveBeenCalledWith(['user_7']);
+    expect(emit).toHaveBeenCalledWith('new_activity', {
       activity_id: 101,
       activity_date: '2026-09-01T10:00:00Z',
       activity_type: 'freelancer_hired',
@@ -97,58 +90,10 @@ describe('logActivity', () => {
     });
   });
 
-  test('formats the SSE message as a data event', async () => {
+  test('still returns the activity when the push fails', async () => {
     db.query.mockResolvedValueOnce(insertResult());
-
-    const write = jest.fn();
-    global.app = {
-      locals: {
-        activityConnections: new Map([[7, { write }]]),
-      },
-    };
-
-    await logActivity(baseActivity);
-
-    expect(write.mock.calls[0][0].startsWith('data: ')).toBe(true);
-    expect(write.mock.calls[0][0].endsWith('\n\n')).toBe(true);
-  });
-
-  test('does not broadcast when the user has no SSE connection', async () => {
-    db.query.mockResolvedValueOnce(insertResult());
-
-    const write = jest.fn();
-    global.app = {
-      locals: {
-        activityConnections: new Map([[99, { write }]]), // different user
-      },
-    };
-
-    await logActivity(baseActivity);
-
-    expect(write).not.toHaveBeenCalled();
-  });
-
-  test('skips broadcasting when app context is absent', async () => {
-    db.query.mockResolvedValueOnce(insertResult());
-
-    await expect(logActivity(baseActivity)).resolves.toEqual({
-      activity_id: 101,
-      activity_date: '2026-09-01T10:00:00Z',
-    });
-  });
-
-  test('still returns the activity when the broadcast write fails', async () => {
-    db.query.mockResolvedValueOnce(insertResult());
-
-    global.app = {
-      locals: {
-        activityConnections: new Map([[7, { write: () => { throw new Error('stream closed'); } }]]),
-      },
-    };
-
-    const result = await logActivity(baseActivity);
-
-    expect(result.activity_id).toBe(101);
+    global.io = { to: () => { throw new Error('socket closed'); } };
+    expect((await logActivity(baseActivity)).activity_id).toBe(101);
   });
 
   test('rethrows database errors', async () => {

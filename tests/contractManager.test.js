@@ -17,50 +17,19 @@ describe('updateExpiredContracts', () => {
     db.query.mockReset();
   });
 
-  test('reports the updated count when contracts expired', async () => {
-    db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '3' }] })
-      // audit-details query runs when count > 0
-      .mockResolvedValueOnce({ rows: [{ hire_id: 1, freelancer_id: 7 }] });
+  test('completes expired contracts and reports how many', async () => {
+    db.query.mockResolvedValueOnce({ rowCount: 3, rows: [{ hire_id: 1 }, { hire_id: 2 }, { hire_id: 3 }] });
 
     const result = await updateExpiredContracts();
 
-    expect(db.query).toHaveBeenCalledWith(
-      expect.stringContaining('update_expired_contracts()')
-    );
-    expect(result.success).toBe(true);
-    expect(result.updated_count).toBe(3);
-    expect(result.message).toBe('Updated 3 expired contracts');
-  });
-
-  test('returns zero count when nothing expired', async () => {
-    db.query.mockResolvedValueOnce({ rows: [{ updated_count: '0' }] });
-
-    const result = await updateExpiredContracts();
-
-    expect(result.success).toBe(true);
-    expect(result.updated_count).toBe(0);
-    expect(result.message).toBe('No expired contracts found');
-    // The detail query for audit logging should not run
     expect(db.query).toHaveBeenCalledTimes(1);
+    expect(db.query.mock.calls[0][0]).toContain('expected_end_date < CURRENT_DATE');
+    expect(result).toMatchObject({ success: true, updated_count: 3, message: 'Updated 3 expired contracts' });
   });
 
-  test('fetches audit details when contracts were updated', async () => {
-    db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '2' }] })
-      .mockResolvedValueOnce({
-        rows: [
-          { hire_id: 1, freelancer_id: 7 },
-          { hire_id: 2, freelancer_id: 8 }
-        ]
-      });
-
-    await updateExpiredContracts();
-
-    expect(db.query).toHaveBeenCalledTimes(2);
-    const detailCall = db.query.mock.calls[1][0];
-    expect(detailCall).toContain('actual_end_date = CURRENT_DATE');
-    expect(detailCall).toContain('expected_end_date < CURRENT_DATE');
+  test('returns zero when nothing expired', async () => {
+    db.query.mockResolvedValueOnce({ rowCount: 0, rows: [] });
+    expect(await updateExpiredContracts()).toMatchObject({ success: true, updated_count: 0, message: 'No expired contracts found' });
   });
 
   test('returns failure object on database error', async () => {
@@ -82,7 +51,7 @@ describe('checkFreelancerAvailability', () => {
   test('is available when there are no active contracts', async () => {
     // updateExpiredContracts call, then the availability query
     db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '0' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] });
 
     const result = await checkFreelancerAvailability(5);
@@ -101,7 +70,7 @@ describe('checkFreelancerAvailability', () => {
       status: 'active'
     };
     db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '0' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 1, rows: [activeContract] });
 
     const result = await checkFreelancerAvailability(5);
@@ -113,20 +82,20 @@ describe('checkFreelancerAvailability', () => {
 
   test('updates expired contracts before checking availability', async () => {
     db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '0' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] });
 
     await checkFreelancerAvailability(9);
 
     // First call must be the expiry update, second the availability check
-    expect(db.query.mock.calls[0][0]).toContain('update_expired_contracts()');
+    expect(db.query.mock.calls[0][0]).toContain('UPDATE "Freelancer_Hire"');
     expect(db.query.mock.calls[1][0]).toContain('freelancer_id = $1');
     expect(db.query.mock.calls[1][1]).toEqual([9]);
   });
 
   test('filters to active contracts that have not expired', async () => {
     db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '0' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockResolvedValueOnce({ rowCount: 0, rows: [] });
 
     await checkFreelancerAvailability(5);
@@ -139,7 +108,7 @@ describe('checkFreelancerAvailability', () => {
   test('returns failure object on database error', async () => {
     // The expiry update succeeds, the availability query fails
     db.query
-      .mockResolvedValueOnce({ rows: [{ updated_count: '0' }] })
+      .mockResolvedValueOnce({ rowCount: 0, rows: [] })
       .mockRejectedValueOnce(new Error('connection lost'));
 
     const result = await checkFreelancerAvailability(5);
