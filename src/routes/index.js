@@ -16,5 +16,6 @@ router.use('/hiring', require('./hiring'));
 router.use('/interview', require('./interviews'));
 router.use('/message', require('./messages'));
 router.use('/visitor', require('./visits'));
+router.use('/jobs', require('./jobs'));
 
 module.exports = router;
