@@ -1,4 +1,5 @@
--- CV Connect schema. Applied by `npm run migrate`, inside a transaction.
+-- CV Connect schema. `npm run migrate` applies this inside a transaction.
+-- "Associate" is the product's word for a company that hires.
 
 CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -8,26 +9,30 @@ END;
 $$;
 
 -- Accounts ------------------------------------------------------------------
+-- Everyone signs in through `users`. What a role needs besides that lives in
+-- its own table.
 
-CREATE TABLE "User" (
-  user_id SERIAL PRIMARY KEY,
-  email VARCHAR(255) NOT NULL UNIQUE,
+CREATE TABLE users (
+  user_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  email VARCHAR(255) NOT NULL,
   hashed_password VARCHAR(255) NOT NULL,
-  user_type VARCHAR(20) NOT NULL CHECK (user_type IN ('admin', 'associate', 'freelancer', 'ecs_employee')),
+  user_type VARCHAR(20) NOT NULL CHECK (user_type IN ('admin', 'ecs_employee', 'associate', 'freelancer')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
-  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
-  has_changed_temp_password BOOLEAN NOT NULL DEFAULT FALSE,
-  verification_token VARCHAR(255),
-  token_expires_at TIMESTAMPTZ,
+  -- FALSE while a company still uses the password that staff gave it
+  has_changed_temp_password BOOLEAN NOT NULL DEFAULT TRUE,
+  reset_token_hash VARCHAR(64),
+  reset_token_expires_at TIMESTAMPTZ,
   profile_picture_url VARCHAR(500),
   last_login TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE UNIQUE INDEX users_email_key ON users (LOWER(email));
+CREATE UNIQUE INDEX users_reset_token_key ON users (reset_token_hash) WHERE reset_token_hash IS NOT NULL;
 
-CREATE TABLE "Freelancer" (
-  freelancer_id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL UNIQUE REFERENCES "User" (user_id) ON DELETE CASCADE,
+CREATE TABLE freelancers (
+  freelancer_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users ON DELETE CASCADE,
   first_name VARCHAR(255) NOT NULL,
   last_name VARCHAR(255) NOT NULL,
   phone VARCHAR(50),
@@ -35,59 +40,53 @@ CREATE TABLE "Freelancer" (
   headline VARCHAR(255),
   summary TEXT,
   current_status VARCHAR(255),
-  years_experience INTEGER,
-  hourly_rate NUMERIC(10, 2),
+  years_experience INTEGER CHECK (years_experience >= 0),
+  hourly_rate NUMERIC(10, 2) CHECK (hourly_rate >= 0),
   linkedin_url VARCHAR(500),
   github_url VARCHAR(500),
   profile_picture_url VARCHAR(500),
   availability_status VARCHAR(20) NOT NULL DEFAULT 'available'
-    CHECK (availability_status IN ('available', 'unavailable', 'busy')),
-  is_available BOOLEAN NOT NULL DEFAULT TRUE,
-  availability_notes TEXT,
+    CHECK (availability_status IN ('available', 'busy', 'unavailable')),
   is_approved BOOLEAN NOT NULL DEFAULT FALSE,
   approval_date TIMESTAMPTZ,
-  approved_by INTEGER REFERENCES "User" (user_id) ON DELETE SET NULL,
-  admin_rating INTEGER NOT NULL DEFAULT 0,
+  approved_by INTEGER REFERENCES users ON DELETE SET NULL,
+  -- Private to staff
   admin_notes TEXT,
-  last_admin_review TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE "Associate" (
-  associate_id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL UNIQUE REFERENCES "User" (user_id) ON DELETE CASCADE,
-  company_name VARCHAR(255),
+CREATE TABLE associates (
+  associate_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users ON DELETE CASCADE,
+  company_name VARCHAR(255) NOT NULL,
   industry VARCHAR(255) NOT NULL,
   contact_person VARCHAR(255) NOT NULL,
   phone VARCHAR(50),
   address TEXT,
   website VARCHAR(255),
   profile_picture_url VARCHAR(500),
-  verified BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE "ECS_Employee" (
-  employee_id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL UNIQUE REFERENCES "User" (user_id) ON DELETE CASCADE,
+CREATE TABLE ecs_employees (
+  employee_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL UNIQUE REFERENCES users ON DELETE CASCADE,
   first_name VARCHAR(255) NOT NULL,
   last_name VARCHAR(255) NOT NULL,
   phone VARCHAR(50),
   department VARCHAR(255),
   position VARCHAR(255),
-  employee_id_number VARCHAR(100) UNIQUE,
-  hire_date DATE DEFAULT CURRENT_DATE,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE "Associate_Request" (
-  request_id SERIAL PRIMARY KEY,
+-- A company asking for an account. Approving it creates the account.
+CREATE TABLE associate_applications (
+  request_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   email VARCHAR(255) NOT NULL,
-  company_name VARCHAR(255),
+  company_name VARCHAR(255) NOT NULL,
   industry VARCHAR(255) NOT NULL,
   contact_person VARCHAR(255) NOT NULL,
   phone VARCHAR(50) NOT NULL,
@@ -95,230 +94,218 @@ CREATE TABLE "Associate_Request" (
   website VARCHAR(255),
   request_reason TEXT,
   status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-  reviewed_by INTEGER REFERENCES "User" (user_id) ON DELETE SET NULL,
+  reviewed_by INTEGER REFERENCES users ON DELETE SET NULL,
   reviewed_at TIMESTAMPTZ,
   review_notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+-- One open application per company email
+CREATE UNIQUE INDEX associate_applications_pending_key ON associate_applications (LOWER(email)) WHERE status = 'pending';
 
 -- CVs and skills --------------------------------------------------------------
 
-CREATE TABLE "CV" (
-  cv_id SERIAL PRIMARY KEY,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
+CREATE TABLE cvs (
+  cv_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  freelancer_id INTEGER NOT NULL UNIQUE REFERENCES freelancers ON DELETE CASCADE,
   original_filename VARCHAR(255) NOT NULL,
   stored_filename VARCHAR(255) NOT NULL,
-  file_type VARCHAR(150),
-  file_size INTEGER,
-  parsed_data JSONB,
-  parsing_status VARCHAR(20) NOT NULL DEFAULT 'pending',
-  is_approved BOOLEAN NOT NULL DEFAULT FALSE,
+  file_size INTEGER NOT NULL,
+  -- What the parser read, which the freelancer can then correct
+  parsed_data JSONB NOT NULL DEFAULT '{}',
+  parsing_status VARCHAR(20) NOT NULL CHECK (parsing_status IN ('completed', 'failed')),
   upload_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE "Skill" (
-  skill_id SERIAL PRIMARY KEY,
-  name VARCHAR(255) NOT NULL UNIQUE
+CREATE TABLE skills (
+  skill_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  name VARCHAR(255) NOT NULL
 );
+CREATE UNIQUE INDEX skills_name_key ON skills (LOWER(name));
 
-CREATE TABLE "Freelancer_Skill" (
-  freelancer_skill_id SERIAL PRIMARY KEY,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
-  skill_id INTEGER NOT NULL REFERENCES "Skill" (skill_id) ON DELETE CASCADE,
-  proficiency_level VARCHAR(50) NOT NULL DEFAULT 'Intermediate',
-  years_experience INTEGER NOT NULL DEFAULT 0,
+CREATE TABLE freelancer_skills (
+  freelancer_skill_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  freelancer_id INTEGER NOT NULL REFERENCES freelancers ON DELETE CASCADE,
+  skill_id INTEGER NOT NULL REFERENCES skills ON DELETE CASCADE,
+  proficiency_level VARCHAR(20) NOT NULL DEFAULT 'Intermediate'
+    CHECK (proficiency_level IN ('Beginner', 'Intermediate', 'Advanced', 'Expert')),
+  years_experience INTEGER NOT NULL DEFAULT 0 CHECK (years_experience >= 0),
   UNIQUE (freelancer_id, skill_id)
 );
+CREATE INDEX ON freelancer_skills (skill_id);
 
 -- Hiring ----------------------------------------------------------------------
+-- A company asks for talent, staff recommend people, the company answers each
+-- recommendation, interviews someone and hires them.
 
-CREATE TABLE "Job_Posting" (
-  job_id SERIAL PRIMARY KEY,
-  associate_id INTEGER NOT NULL REFERENCES "Associate" (associate_id) ON DELETE CASCADE,
-  title VARCHAR(255) NOT NULL,
-  description TEXT NOT NULL,
-  required_skills TEXT[],
-  required_yrs_experience INTEGER,
-  job_type VARCHAR(50),
-  work_mode VARCHAR(50),
-  posted_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  deadline TIMESTAMPTZ,
-  is_active BOOLEAN NOT NULL DEFAULT TRUE
-);
-
-CREATE TABLE "Associate_Freelancer_Request" (
-  request_id SERIAL PRIMARY KEY,
-  associate_id INTEGER NOT NULL REFERENCES "Associate" (associate_id) ON DELETE CASCADE,
+CREATE TABLE talent_requests (
+  request_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  associate_id INTEGER NOT NULL REFERENCES associates ON DELETE CASCADE,
   title VARCHAR(255) NOT NULL,
   description TEXT NOT NULL,
   required_skills TEXT[] NOT NULL,
-  min_experience INTEGER NOT NULL DEFAULT 0,
+  min_experience INTEGER NOT NULL DEFAULT 0 CHECK (min_experience >= 0),
   preferred_location VARCHAR(255),
   budget_range VARCHAR(100),
   urgency_level VARCHAR(20) NOT NULL DEFAULT 'normal' CHECK (urgency_level IN ('low', 'normal', 'high', 'urgent')),
-  status VARCHAR(20) NOT NULL DEFAULT 'pending'
-    CHECK (status IN ('pending', 'reviewed', 'provided', 'completed', 'cancelled')),
-  admin_notes TEXT,
-  reviewed_by INTEGER REFERENCES "User" (user_id) ON DELETE SET NULL,
+  -- provided: staff recommended people; completed: someone was hired
+  status VARCHAR(20) NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'provided', 'completed')),
+  reviewed_by INTEGER REFERENCES users ON DELETE SET NULL,
   reviewed_at TIMESTAMPTZ,
   completed_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX ON talent_requests (associate_id, created_at DESC);
+CREATE INDEX ON talent_requests (status, created_at DESC);
 
-CREATE TABLE "Freelancer_Recommendation" (
-  recommendation_id SERIAL PRIMARY KEY,
-  request_id INTEGER NOT NULL REFERENCES "Associate_Freelancer_Request" (request_id) ON DELETE CASCADE,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
+CREATE TABLE recommendations (
+  recommendation_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES talent_requests ON DELETE CASCADE,
+  freelancer_id INTEGER NOT NULL REFERENCES freelancers ON DELETE CASCADE,
+  -- A note for the company
   admin_notes TEXT,
-  admin_rating INTEGER NOT NULL DEFAULT 0,
   is_highlighted BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (request_id, freelancer_id)
 );
+CREATE INDEX ON recommendations (freelancer_id);
 
-CREATE TABLE "Request_Response" (
-  response_id SERIAL PRIMARY KEY,
-  request_id INTEGER NOT NULL REFERENCES "Associate_Freelancer_Request" (request_id) ON DELETE CASCADE,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
-  associate_response VARCHAR(20) NOT NULL DEFAULT 'pending'
-    CHECK (associate_response IN ('pending', 'interested', 'not_interested', 'hired')),
+CREATE TABLE recommendation_responses (
+  response_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id INTEGER NOT NULL,
+  freelancer_id INTEGER NOT NULL,
+  associate_response VARCHAR(20) NOT NULL CHECK (associate_response IN ('interested', 'not_interested', 'hired')),
   associate_notes TEXT,
   response_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (request_id, freelancer_id)
+  UNIQUE (request_id, freelancer_id),
+  -- Only a recommended person can be answered
+  FOREIGN KEY (request_id, freelancer_id) REFERENCES recommendations (request_id, freelancer_id) ON DELETE CASCADE
 );
 
-CREATE TABLE "Freelancer_Hire" (
-  hire_id SERIAL PRIMARY KEY,
-  request_id INTEGER NOT NULL REFERENCES "Associate_Freelancer_Request" (request_id) ON DELETE CASCADE,
-  associate_id INTEGER NOT NULL REFERENCES "Associate" (associate_id) ON DELETE CASCADE,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
-  hire_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  project_title VARCHAR(255) NOT NULL,
-  project_description TEXT,
-  agreed_terms TEXT,
-  agreed_rate NUMERIC(10, 2),
-  rate_type VARCHAR(20) NOT NULL DEFAULT 'hourly',
-  start_date DATE,
-  expected_end_date DATE,
-  actual_end_date DATE,
-  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed', 'cancelled', 'on_hold')),
-  associate_notes TEXT,
-  freelancer_notes TEXT,
-  admin_notes TEXT,
-  contract_pdf_path VARCHAR(500),
-  signed_contract_pdf_path VARCHAR(500),
-  signed_contract_uploaded_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
--- Interviews ------------------------------------------------------------------
-
-CREATE TABLE "Interview" (
-  interview_id SERIAL PRIMARY KEY,
-  request_id INTEGER NOT NULL REFERENCES "Associate_Freelancer_Request" (request_id) ON DELETE CASCADE,
-  associate_id INTEGER NOT NULL REFERENCES "Associate" (associate_id) ON DELETE CASCADE,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
+CREATE TABLE interviews (
+  interview_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES talent_requests ON DELETE CASCADE,
+  associate_id INTEGER NOT NULL REFERENCES associates ON DELETE CASCADE,
+  freelancer_id INTEGER NOT NULL REFERENCES freelancers ON DELETE CASCADE,
   interview_type VARCHAR(20) NOT NULL DEFAULT 'video' CHECK (interview_type IN ('video', 'phone', 'in_person')),
   scheduled_date TIMESTAMPTZ NOT NULL,
   duration_minutes INTEGER NOT NULL DEFAULT 60 CHECK (duration_minutes > 0),
   status VARCHAR(20) NOT NULL DEFAULT 'scheduled'
-    CHECK (status IN ('scheduled', 'accepted', 'in_progress', 'completed', 'cancelled', 'rescheduled')),
+    CHECK (status IN ('scheduled', 'accepted', 'in_progress', 'completed', 'cancelled')),
   location VARCHAR(255),
   interview_notes TEXT,
-  associate_notes TEXT,
-  freelancer_notes TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX ON interviews (associate_id, scheduled_date DESC);
+CREATE INDEX ON interviews (freelancer_id, scheduled_date DESC);
+-- One open interview per person and request
+CREATE UNIQUE INDEX interviews_open_key ON interviews (request_id, freelancer_id)
+  WHERE status IN ('scheduled', 'accepted', 'in_progress');
 
-CREATE TABLE "Interview_Feedback" (
-  feedback_id SERIAL PRIMARY KEY,
-  interview_id INTEGER NOT NULL REFERENCES "Interview" (interview_id) ON DELETE CASCADE,
-  evaluator_id INTEGER NOT NULL REFERENCES "User" (user_id) ON DELETE CASCADE,
+CREATE TABLE interview_feedback (
+  feedback_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  interview_id INTEGER NOT NULL REFERENCES interviews ON DELETE CASCADE,
+  evaluator_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   evaluator_type VARCHAR(20) NOT NULL CHECK (evaluator_type IN ('associate', 'freelancer')),
   technical_skills_rating INTEGER CHECK (technical_skills_rating BETWEEN 1 AND 5),
   communication_rating INTEGER CHECK (communication_rating BETWEEN 1 AND 5),
   cultural_fit_rating INTEGER CHECK (cultural_fit_rating BETWEEN 1 AND 5),
-  overall_rating INTEGER CHECK (overall_rating BETWEEN 1 AND 5),
+  overall_rating INTEGER NOT NULL CHECK (overall_rating BETWEEN 1 AND 5),
   strengths TEXT,
   areas_for_improvement TEXT,
-  recommendation VARCHAR(20) NOT NULL DEFAULT 'pending'
-    CHECK (recommendation IN ('hire', 'no_hire', 'maybe', 'pending')),
   detailed_feedback TEXT,
+  recommendation VARCHAR(20) NOT NULL CHECK (recommendation IN ('hire', 'maybe', 'no_hire')),
   submitted_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE (interview_id, evaluator_id)
+  CONSTRAINT interview_feedback_once UNIQUE (interview_id, evaluator_id)
 );
+
+CREATE TABLE hires (
+  hire_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  request_id INTEGER NOT NULL REFERENCES talent_requests ON DELETE CASCADE,
+  associate_id INTEGER NOT NULL REFERENCES associates ON DELETE CASCADE,
+  freelancer_id INTEGER NOT NULL REFERENCES freelancers ON DELETE CASCADE,
+  project_title VARCHAR(255) NOT NULL,
+  project_description TEXT,
+  agreed_rate NUMERIC(10, 2) CHECK (agreed_rate >= 0),
+  rate_type VARCHAR(20) NOT NULL DEFAULT 'hourly',
+  start_date DATE,
+  expected_end_date DATE,
+  actual_end_date DATE,
+  status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'completed')),
+  contract_pdf_path VARCHAR(500) NOT NULL,
+  signed_contract_pdf_path VARCHAR(500),
+  signed_contract_uploaded_at TIMESTAMPTZ,
+  hire_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (expected_end_date >= start_date)
+);
+CREATE INDEX ON hires (associate_id, hire_date DESC);
+CREATE INDEX ON hires (freelancer_id, hire_date DESC);
+CREATE INDEX ON hires (expected_end_date) WHERE status = 'active';
 
 -- Messages and notifications ----------------------------------------------------
 
-CREATE TABLE "Conversation" (
-  conversation_id SERIAL PRIMARY KEY,
-  associate_id INTEGER NOT NULL REFERENCES "Associate" (associate_id) ON DELETE CASCADE,
-  freelancer_id INTEGER NOT NULL REFERENCES "Freelancer" (freelancer_id) ON DELETE CASCADE,
+CREATE TABLE conversations (
+  conversation_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  associate_id INTEGER NOT NULL REFERENCES associates ON DELETE CASCADE,
+  freelancer_id INTEGER NOT NULL REFERENCES freelancers ON DELETE CASCADE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE (associate_id, freelancer_id)
 );
+CREATE INDEX ON conversations (freelancer_id);
 
-CREATE TABLE "Message" (
-  message_id SERIAL PRIMARY KEY,
-  conversation_id INTEGER NOT NULL REFERENCES "Conversation" (conversation_id) ON DELETE CASCADE,
-  sender_id INTEGER NOT NULL REFERENCES "User" (user_id) ON DELETE CASCADE,
+CREATE TABLE messages (
+  message_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  conversation_id INTEGER NOT NULL REFERENCES conversations ON DELETE CASCADE,
+  sender_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   content TEXT NOT NULL,
   sent_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  is_delivered BOOLEAN NOT NULL DEFAULT FALSE,
-  read_at TIMESTAMPTZ,
-  is_deleted BOOLEAN NOT NULL DEFAULT FALSE
+  read_at TIMESTAMPTZ
 );
+CREATE INDEX ON messages (conversation_id, sent_at DESC);
+CREATE INDEX ON messages (conversation_id, sender_id) WHERE read_at IS NULL;
 
-CREATE TABLE "Notification" (
-  notification_id SERIAL PRIMARY KEY,
-  user_id INTEGER NOT NULL REFERENCES "User" (user_id) ON DELETE CASCADE,
-  sender_id INTEGER REFERENCES "User" (user_id) ON DELETE SET NULL,
+CREATE TABLE notifications (
+  notification_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
   notification_type VARCHAR(50) NOT NULL,
   title VARCHAR(255) NOT NULL,
   message TEXT NOT NULL,
   data JSONB,
   is_read BOOLEAN NOT NULL DEFAULT FALSE,
-  is_sent BOOLEAN NOT NULL DEFAULT FALSE,
-  scheduled_for TIMESTAMPTZ,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX ON notifications (user_id, created_at DESC);
 
--- Activity and monitoring ---------------------------------------------------------
+-- History and statistics ------------------------------------------------------------
 
-CREATE TABLE "Activity" (
-  activity_id SERIAL PRIMARY KEY,
-  user_id INTEGER REFERENCES "User" (user_id) ON DELETE CASCADE,
-  role VARCHAR(20),
-  activity_type VARCHAR(255) NOT NULL,
-  status VARCHAR(50),
+CREATE TABLE activities (
+  activity_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users ON DELETE CASCADE,
+  activity_type VARCHAR(100) NOT NULL,
+  status VARCHAR(50) NOT NULL DEFAULT 'Completed',
   details TEXT,
   activity_date TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX ON activities (user_id, activity_date DESC);
 
-CREATE TABLE "Visitor_Tracking" (
-  id SERIAL PRIMARY KEY,
-  session_id VARCHAR(255) NOT NULL,
-  ip_address VARCHAR(45),
-  user_agent TEXT,
-  device_type VARCHAR(50) NOT NULL DEFAULT 'unknown',
-  visit_date DATE NOT NULL,
-  visit_time TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  page_visited VARCHAR(255),
+-- Page views, without anything that says who the visitor is
+CREATE TABLE visits (
+  visit_id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  session_id VARCHAR(100) NOT NULL,
+  device_type VARCHAR(20) NOT NULL CHECK (device_type IN ('desktop', 'mobile')),
+  page_visited VARCHAR(255) NOT NULL,
   referrer VARCHAR(255),
-  user_id INTEGER REFERENCES "User" (user_id) ON DELETE SET NULL,
-  created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+  visited_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX ON visits (visited_at);
 
 -- Uploaded files ------------------------------------------------------------------
 -- Kept here because the disk of a hosted server is wiped on every restart.
 
-CREATE TABLE "Stored_File" (
+CREATE TABLE stored_files (
   folder VARCHAR(50) NOT NULL,
   filename VARCHAR(255) NOT NULL,
   content BYTEA NOT NULL,
@@ -326,33 +313,7 @@ CREATE TABLE "Stored_File" (
   PRIMARY KEY (folder, filename)
 );
 
--- Indexes -------------------------------------------------------------------------
-
-CREATE INDEX idx_user_verification_token ON "User" (verification_token) WHERE verification_token IS NOT NULL;
-CREATE UNIQUE INDEX idx_user_email_lower ON "User" (LOWER(email));
-CREATE INDEX idx_freelancer_listing ON "Freelancer" (is_approved, availability_status, admin_rating DESC);
-CREATE INDEX idx_cv_freelancer ON "CV" (freelancer_id);
-CREATE UNIQUE INDEX idx_skill_name_lower ON "Skill" (LOWER(name));
-CREATE INDEX idx_freelancer_skill_skill ON "Freelancer_Skill" (skill_id);
-CREATE INDEX idx_associate_request_status ON "Associate_Request" (status, created_at DESC);
-CREATE INDEX idx_job_posting_associate ON "Job_Posting" (associate_id, posted_date DESC);
-CREATE INDEX idx_request_associate ON "Associate_Freelancer_Request" (associate_id, created_at DESC);
-CREATE INDEX idx_request_status ON "Associate_Freelancer_Request" (status, created_at DESC);
-CREATE INDEX idx_recommendation_freelancer ON "Freelancer_Recommendation" (freelancer_id);
-CREATE INDEX idx_hire_associate ON "Freelancer_Hire" (associate_id, hire_date DESC);
-CREATE INDEX idx_hire_freelancer ON "Freelancer_Hire" (freelancer_id, hire_date DESC);
-CREATE INDEX idx_hire_expiry ON "Freelancer_Hire" (expected_end_date) WHERE status = 'active';
-CREATE INDEX idx_interview_associate ON "Interview" (associate_id, scheduled_date DESC);
-CREATE INDEX idx_interview_freelancer ON "Interview" (freelancer_id, scheduled_date DESC);
-CREATE INDEX idx_conversation_freelancer ON "Conversation" (freelancer_id);
-CREATE INDEX idx_message_conversation ON "Message" (conversation_id, sent_at DESC);
-CREATE INDEX idx_message_unread ON "Message" (conversation_id, sender_id) WHERE read_at IS NULL;
-CREATE INDEX idx_notification_user ON "Notification" (user_id, created_at DESC);
-CREATE INDEX idx_notification_scheduled ON "Notification" (scheduled_for) WHERE is_sent = FALSE;
-CREATE INDEX idx_activity_user ON "Activity" (user_id, activity_date DESC);
-CREATE INDEX idx_visitor_date ON "Visitor_Tracking" (visit_date, device_type);
-
--- Keep updated_at right without asking every query to remember it ---------------------
+-- Keeps updated_at right without asking every query to remember it -------------------
 
 DO $$
 DECLARE
