@@ -8,7 +8,7 @@ services:
     region: frankfurt
     buildCommand: npm ci --omit=dev --ignore-scripts
     # Free services have no separate release step, so migrations run first here.
-    startCommand: node scripts/migrate.js && node server.js
+    startCommand: node scripts/migrate.js && node src/server.js
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
