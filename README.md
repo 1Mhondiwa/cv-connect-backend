@@ -28,8 +28,9 @@ src/
     demo/       invented people for visitors
   realtime/     live messages and video calls
   middleware/   sign-in, validation, uploads, rate limits, errors
-  jobs/         completes contracts that have ended
+  jobs/         the nightly job: completes contracts that have ended, and tidies up
   config/       database, settings, allowed websites
+api/            the entry for Vercel
 migrations/     the database schema
 tests/          unit tests, and API tests on a real database
 ```
@@ -39,7 +40,8 @@ A few decisions worth knowing:
 - **One way in:** a request passes a route, a controller and a service, in that order. SQL lives only in services.
 - **One way to fail:** services throw an error with a status, and one handler turns it into the answer. It also removes the upload that came with a refused request.
 - **The database guards the rules too:** one open interview per person and request, feedback once per side, and no contract that ends before it starts, even when two requests arrive at once.
-- **Files live in PostgreSQL**, because the disk of a free host is wiped on every restart.
+- **No memory of its own:** live events, calls and rate limits go through PostgreSQL (`LISTEN`/`NOTIFY`), so any number of copies can run side by side. A test starts two and holds a call between them.
+- **Files live in PostgreSQL** too, because a serverless host has no lasting disk.
 - **"Associate"** is the product's word for a company that hires.
 
 ## Run it locally
@@ -94,7 +96,11 @@ The API tests send real requests to a real PostgreSQL database, so they also pro
 
 ## Deploy
 
-[render.yaml](render.yaml) describes the free setup: the API on Render and the database on Neon. The server applies new migrations before it starts.
+The live API runs for free on Vercel, next to a Neon database. [vercel.json](vercel.json) holds the setup: a push to `main` applies new migrations and then goes live. The settings are the ones in [.env.example](.env.example), plus `CRON_SECRET` for the nightly job and `DATABASE_URL_UNPOOLED`, which Neon provides.
+
+Vercel ends every live connection after five minutes. The website reconnects by itself, and a video call goes on meanwhile, because its picture and sound travel directly between the two browsers.
+
+Anywhere else, the [Dockerfile](Dockerfile) runs the same API as one ordinary server. Run `npm run migrate` before each new version.
 
 ## License
 
