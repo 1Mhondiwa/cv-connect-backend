@@ -3,6 +3,30 @@ const db = require('../config/database');
 const logger = require('../utils/logger');
 const { logActivity } = require('../utils/activityLogger');
 const NotificationService = require('../services/notificationService');
+const { emitToUsers } = require('../utils/liveEvents');
+
+// Tells both people on an interview that it changed, so an open dashboard can
+// show the join button, or close a call, without waiting for a refresh.
+const pushInterviewUpdate = async (interviewId, status) => {
+  try {
+    const result = await db.query(
+      `SELECT a.user_id AS associate_user_id, f.user_id AS freelancer_user_id
+       FROM "Interview" i
+       JOIN "Associate" a ON i.associate_id = a.associate_id
+       JOIN "Freelancer" f ON i.freelancer_id = f.freelancer_id
+       WHERE i.interview_id = $1`,
+      [interviewId]
+    );
+    const people = result?.rows[0];
+    if (!people) return;
+    emitToUsers([people.associate_user_id, people.freelancer_user_id], 'interview_updated', {
+      interview_id: Number(interviewId),
+      status
+    });
+  } catch (error) {
+    logger.error('Interview update push failed:', error);
+  }
+};
 
 // Schedule a new interview
 const scheduleInterview = async (req, res) => {
@@ -191,6 +215,8 @@ const scheduleInterview = async (req, res) => {
         // Don't fail the interview creation if notifications fail
       }
     }
+
+    await pushInterviewUpdate(interviewId, 'scheduled');
 
     logger.info(`Interview ${interviewId} scheduled successfully by associate ${userId}`);
 
@@ -434,6 +460,8 @@ const respondToInvitation = async (req, res) => {
 
     // Commit transaction
     await client.query('COMMIT');
+
+    await pushInterviewUpdate(interview_id, response === 'declined' ? 'cancelled' : 'accepted');
 
     logger.info(`Interview invitation ${interview_id} ${response} by freelancer ${userId}`);
 
@@ -740,6 +768,8 @@ const updateInterviewStatus = async (req, res) => {
 
     // Commit transaction
     await client.query('COMMIT');
+
+    await pushInterviewUpdate(interview_id, status);
 
     logger.info(`Interview ${interview_id} status updated to ${status} by ${userType} ${userId}`);
 

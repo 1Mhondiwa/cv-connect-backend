@@ -19,6 +19,7 @@ const visitorRoutes = require('./routes/visitor');
 const notificationRoutes = require('./routes/notifications');
 
 // Import middleware
+const { allowedOrigins } = require('./config/origins');
 const { visitorTrackingRateLimit } = require('./middleware/visitorTracking');
 const { PRIVATE_FOLDERS, servePrivateFile } = require('./utils/fileLinks');
 
@@ -35,13 +36,6 @@ app.use(helmet({
 }));
 
 // CORS configuration
-const allowedOrigins = [
-  process.env.CLIENT_URL,
-  process.env.MOBILE_URL,
-  'http://localhost:3000', // Development fallback
-  'http://localhost:3001'  // Alternative development port
-].filter(Boolean); // Remove undefined values
-
 if (allowedOrigins.length === 0) {
   throw new Error('No CORS origins configured. Please set CLIENT_URL and/or MOBILE_URL environment variables.');
 }

@@ -3,6 +3,20 @@ const jwt = require('jsonwebtoken');
 const db = require('../config/database');
 const logger = require('../utils/logger');
 
+// The active user behind a token, or null if the token or account is not valid.
+const userFromToken = async (token) => {
+  if (!token) return null;
+  let decoded;
+  try {
+    decoded = jwt.verify(token, process.env.JWT_SECRET);
+  } catch {
+    return null;
+  }
+  const result = await db.query('SELECT * FROM "User" WHERE user_id = $1', [decoded.userId]);
+  const user = result.rows[0];
+  return user?.is_active ? user : null;
+};
+
 // Authenticate token middleware
 const authenticateToken = async (req, res, next) => {
   try {
@@ -247,6 +261,7 @@ module.exports = {
   authenticateTokenSSE,
   optionalAuth,
   requireRole,
+  userFromToken,
   verifyAccountStatus,
   checkResourceOwnership
 };

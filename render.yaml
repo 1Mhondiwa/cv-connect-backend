@@ -32,9 +32,7 @@ services:
       - key: ECS_EMPLOYEE_SECRET_KEY
         sync: false
       - key: CLIENT_URL
-        value: https://cv-connect-frontend.vercel.app
-      - key: MOBILE_URL
-        value: https://cv-connect-mobile.vercel.app
+        value: https://cv-connect-app.vercel.app
       - key: EMAIL_SERVICE
         sync: false
       - key: EMAIL_USER

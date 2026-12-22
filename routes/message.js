@@ -4,6 +4,7 @@ const router = express.Router();
 const { authenticateToken } = require('../middleware/auth');
 const db = require('../config/database');
 const logger = require('../utils/logger');
+const { emitToUsers } = require('../utils/liveEvents');
 
 // Create a new conversation
 router.post('/conversations', authenticateToken, async (req, res) => {
@@ -307,7 +308,7 @@ router.get('/conversations/:id/messages', authenticateToken, async (req, res) =>
       });
     }
     
-    // Get messages
+    // Page 1 is the newest page, returned oldest first for display
     const messagesResult = await db.query(
       `SELECT m.*, 
         u.email as sender_email,
@@ -327,7 +328,7 @@ router.get('/conversations/:id/messages', authenticateToken, async (req, res) =>
        FROM "Message" m
        JOIN "User" u ON m.sender_id = u.user_id
        WHERE m.conversation_id = $1
-       ORDER BY m.sent_at ASC
+       ORDER BY m.sent_at DESC, m.message_id DESC
        LIMIT $2 OFFSET $3`,
       [conversationId, limit, offset]
     );
@@ -361,7 +362,7 @@ router.get('/conversations/:id/messages', authenticateToken, async (req, res) =>
     
     return res.status(200).json({
       success: true,
-      messages: messagesResult.rows,
+      messages: messagesResult.rows.reverse(),
       pagination: {
         total: totalCount,
         page: parseInt(page),
@@ -436,10 +437,17 @@ router.post('/conversations/:id/messages', authenticateToken, async (req, res) =
       [conversationId]
     );
     
+    const message = messageResult.rows[0];
+    emitToUsers(
+      [conversation.associate_user_id, conversation.freelancer_user_id],
+      'receive_message',
+      message
+    );
+    
     return res.status(201).json({
       success: true,
       message: 'Message sent successfully',
-      data: messageResult.rows[0]
+      data: message
     });
   } catch (error) {
     logger.error('Send message error:', error);
@@ -459,7 +467,12 @@ router.delete('/messages/:id', authenticateToken, async (req, res) => {
     
     // Check if message exists and belongs to this user
     const messageResult = await db.query(
-      'SELECT * FROM "Message" WHERE message_id = $1',
+      `SELECT m.*, a.user_id as associate_user_id, f.user_id as freelancer_user_id
+       FROM "Message" m
+       JOIN "Conversation" c ON m.conversation_id = c.conversation_id
+       JOIN "Associate" a ON c.associate_id = a.associate_id
+       JOIN "Freelancer" f ON c.freelancer_id = f.freelancer_id
+       WHERE m.message_id = $1`,
       [messageId]
     );
     
@@ -484,6 +497,12 @@ router.delete('/messages/:id', authenticateToken, async (req, res) => {
     await db.query(
       'DELETE FROM "Message" WHERE message_id = $1',
       [messageId]
+    );
+    
+    emitToUsers(
+      [message.associate_user_id, message.freelancer_user_id],
+      'message_deleted',
+      { message_id: message.message_id, conversation_id: message.conversation_id }
     );
     
     return res.status(200).json({
