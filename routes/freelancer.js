@@ -146,7 +146,8 @@ router.get('/profile', authenticateToken, requireRole(['freelancer']), async (re
            h.expected_end_date,
            h.actual_end_date,
            h.status,
-           a.contact_person as company_contact,
+           a.company_name,
+         a.contact_person as company_contact,
            a.industry as company_industry,
            a.website as company_website
          FROM "Freelancer_Hire" h
@@ -1778,6 +1779,7 @@ router.get('/hiring/history', authenticateToken, requireRole(['freelancer']), as
          h.contract_pdf_path,
          h.signed_contract_pdf_path,
          h.signed_contract_uploaded_at,
+         a.company_name,
          a.contact_person as company_contact,
          a.industry,
          a.website,
