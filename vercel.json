@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --ignore-scripts",
+  "buildCommand": "npm run migrate",
+  "outputDirectory": "public",
+  "git": { "deploymentEnabled": { "*": false, "main": true } },
+  "regions": ["fra1"],
+  "functions": { "api/index.js": { "maxDuration": 300 } },
+  "rewrites": [{ "source": "/(.*)", "destination": "/api" }],
+  "crons": [{ "path": "/api/jobs/nightly", "schedule": "5 0 * * *" }]
+}
