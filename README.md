@@ -1,83 +1,100 @@
-# CV-Connect API
+# CV Connect API
 
 [![CI](https://github.com/1Mhondiwa/cv-connect-backend/actions/workflows/ci.yml/badge.svg)](https://github.com/1Mhondiwa/cv-connect-backend/actions/workflows/ci.yml)
 
-The API behind [CV-Connect](https://cv-connect-app.vercel.app), a platform where companies find and hire freelancers. It reads uploaded CVs, powers freelancer search and messaging, and tracks interviews and contracts.
+The API behind [CV Connect](https://cv-connect-app.vercel.app), a platform where companies find and hire freelancers.
 
 Part of a three-repo project: **API** · [Web](https://github.com/1Mhondiwa/cv-connect-frontend) · [Mobile](https://github.com/1Mhondiwa/cv-connect-mobile)
 
 ## What it does
 
-- **CV parsing:** extracts contact details, skills, education and work history from uploaded CVs
-- **Four roles:** freelancers, associates (companies), admins and ECS employees, each with their own permissions
-- **Messaging:** real-time conversations over Socket.io
-- **Interviews:** scheduling, feedback and signaling for WebRTC video calls
-- **Hiring:** contracts with status tracking and scheduled expiry
-- **Admin:** user management, approvals, activity logs and analytics
+- **Reads CVs:** turns a PDF, Word or text file into a profile with skills, jobs and education
+- **Hiring from start to finish:** a company asks for talent, staff recommend people, then interviews, contracts and signed copies
+- **Live updates:** messages, typing, unread counts and interview changes arrive without a refresh
+- **Video interviews:** introduces two browsers to each other, and admits only the two people on the interview
+- **Private files:** CVs and contracts open only through signed links that expire
+- **Measured statistics:** every number on the admin screens is counted when someone asks for it
 
-## Stack
+## How it is built
 
-Node.js, Express 4, PostgreSQL, Socket.io, JWT, Jest
+Node.js, Express 5, PostgreSQL, Socket.io, JWT and Jest.
+
+```
+src/
+  routes/       addresses, who may use them, and what they accept
+  controllers/  read the request, call a service, answer
+  services/     the rules and the SQL, one file per subject
+    cvReader/   turns a CV into a profile
+    demo/       invented people for visitors
+  realtime/     live messages and video calls
+  middleware/   sign-in, validation, uploads, rate limits, errors
+  jobs/         completes contracts that have ended
+  config/       database, settings, allowed websites
+migrations/     the database schema
+tests/          unit tests, and API tests on a real database
+```
+
+A few decisions worth knowing:
+
+- **One way in:** a request passes a route, a controller and a service, in that order. SQL lives only in services.
+- **One way to fail:** services throw an error with a status, and one handler turns it into the answer. It also removes the upload that came with a refused request.
+- **The database guards the rules too:** one open interview per person and request, feedback once per side, and no contract that ends before it starts, even when two requests arrive at once.
+- **Files live in PostgreSQL**, because the disk of a free host is wiped on every restart.
+- **"Associate"** is the product's word for a company that hires.
 
 ## Run it locally
 
-You need Node.js 18 or later and a PostgreSQL database.
+You need Node.js 22.12 or later, and Docker for the database.
 
 ```bash
 git clone https://github.com/1Mhondiwa/cv-connect-backend.git
 cd cv-connect-backend
 npm install
-cp .env.example .env   # add your database details and secrets
+cp .env.example .env
+docker compose up -d --wait
+npm run migrate
 npm run dev
 ```
 
-The API starts on the `PORT` in your `.env`. Check it with `GET /api/health`.
+The API starts on `http://localhost:5000` with invented people to try. Check it at `/api/health`.
 
-> The repository doesn't include a schema file yet, so you need an existing CV-Connect database to use most endpoints.
-
-With Docker:
+To create the first administrator, use the `ADMIN_SECRET_KEY` from your `.env`:
 
 ```bash
-docker build -t cv-connect-api .
-docker run --env-file .env -p 5000:5000 cv-connect-api
+curl -X POST localhost:5000/api/auth/create-admin -H 'Content-Type: application/json' \
+  -d '{"email":"you@example.com","password":"Choose!One42","secretKey":"change-me-too"}'
 ```
 
-## API overview
+## Endpoints
 
-| Path | Purpose |
-|---|---|
-| `/api/auth` | Registration, login, password reset |
-| `/api/freelancer` | Profiles, CV upload and skills |
-| `/api/associate` | Company profiles and freelancer requests |
-| `/api/associate-request` | Applications to join as a company |
-| `/api/search` | Freelancer search |
-| `/api/message` | Conversations and messages |
-| `/api/interview` | Scheduling and feedback |
-| `/api/hiring` | Hires and contracts |
-| `/api/notifications` | In-app notifications |
-| `/api/admin` | User management, approvals and analytics |
+| Path | For | Purpose |
+|---|---|---|
+| `/api/auth` | everyone | Sign in, register, passwords, demo |
+| `/api/freelancer` | freelancers | Profile, CV, skills, jobs, education, contracts |
+| `/api/associate` | companies | Profile, requests for talent, recommendations, people hired |
+| `/api/associate-request` | visitors, staff | Companies apply for an account, staff review them |
+| `/api/interview` | companies, freelancers | Invitations, answers, feedback, notifications |
+| `/api/hiring` | companies, staff | Hire with a contract, recent hires |
+| `/api/message` | companies, freelancers | Conversations and messages |
+| `/api/search` | signed in | Find freelancers, companies and skills |
+| `/api/admin` | staff | Accounts, approvals, recommendations, analytics, report |
 
-## Project structure
-
-```
-app.js              Express app: CORS, middleware, routes
-server.js           HTTP server and Socket.io
-signalingServer.js  WebRTC signaling
-routes/             Endpoints by area
-controllers/        Request handling
-services/           CV parsing, notifications, contract scheduling
-middleware/         Auth, uploads, validation, rate limits
-tests/              Jest tests
-```
+Every answer has `success`. A refusal adds a `message`, and `errors` when it is about particular fields.
 
 ## Tests
 
 ```bash
-npm test
+npm test                # everything, needs the database
+npm run test:unit       # without a database
+npm run test:coverage
 npm run lint
 ```
 
-CI runs the tests against PostgreSQL 15 on every push and pull request to `main`.
+The API tests send real requests to a real PostgreSQL database, so they also prove that every query works. CI runs them on every push and pull request.
+
+## Deploy
+
+[render.yaml](render.yaml) describes the free setup: the API on Render and the database on Neon. The server applies new migrations before it starts.
 
 ## License
 

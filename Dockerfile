@@ -11,6 +11,8 @@ RUN npm ci --omit=dev --ignore-scripts
 
 COPY . .
 
-EXPOSE 8080
+USER node
 
-CMD ["node", "server.js"]
+EXPOSE 5000
+
+CMD ["node", "src/server.js"]

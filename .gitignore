@@ -1,8 +1,5 @@
-# .gitignore
 # Dependencies
 node_modules/
-# (lockfile intentionally tracked for reproducible installs)
-# package-lock.json
 
 # Environment variables
 .env
