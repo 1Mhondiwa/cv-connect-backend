@@ -1,6 +1,6 @@
 const db = require('../config/database');
 const { forbidden, notFound } = require('../utils/errors');
-const { emitToUsers } = require('../utils/liveEvents');
+const { emitToUsers } = require('./liveEvents');
 const { describePage } = require('../utils/pages');
 
 // The conversation with the user ids of both people, or a refusal that does
@@ -94,7 +94,7 @@ const send = async (userId, conversationId, content) => {
      RETURNING message_id, conversation_id, sender_id, content, sent_at, read_at`,
     [conversationId, userId, content]
   );
-  emitToUsers(peopleIn(conversation), 'receive_message', message);
+  await emitToUsers(peopleIn(conversation), 'receive_message', message);
   return message;
 };
 
@@ -104,7 +104,7 @@ const remove = async (userId, messageId) => {
   const conversation = await findOwn(userId, message.conversation_id);
   if (message.sender_id !== userId) throw forbidden('You can only delete your own messages');
   await db.query('DELETE FROM messages WHERE message_id = $1', [messageId]);
-  emitToUsers(peopleIn(conversation), 'message_deleted', {
+  await emitToUsers(peopleIn(conversation), 'message_deleted', {
     message_id: Number(messageId),
     conversation_id: message.conversation_id
   });

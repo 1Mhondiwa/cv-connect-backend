@@ -1,3 +1,4 @@
+const { attachDatabasePool } = require('@vercel/functions');
 const { Pool, types } = require('pg');
 const logger = require('../utils/logger');
 
@@ -24,8 +25,15 @@ const pool = new Pool({
   connectionTimeoutMillis: 10_000
 });
 
+// Lets a serverless host close idle connections before it pauses the server
+attachDatabasePool(pool);
 // Without a listener, a connection that drops while idle would stop the server.
 pool.on('error', (error) => logger.error('An idle database connection failed:', error));
+
+// Listening for events needs a connection of its own, past any shared pool.
+const directConnection = process.env.DATABASE_URL_UNPOOLED
+  ? { connectionString: process.env.DATABASE_URL_UNPOOLED }
+  : connection;
 
 const query = (text, params) => pool.query(text, params);
 
@@ -46,4 +54,4 @@ const transaction = async (work) => {
   }
 };
 
-module.exports = { pool, query, transaction };
+module.exports = { directConnection, pool, query, transaction };

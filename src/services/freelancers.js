@@ -2,7 +2,6 @@ const db = require('../config/database');
 const { notFound } = require('../utils/errors');
 const { withSignedCv } = require('../utils/fileLinks');
 const { describePage } = require('../utils/pages');
-const { emitToUsers } = require('../utils/liveEvents');
 
 // What companies and the freelancer may see. Staff notes are not in here.
 const PUBLIC_COLUMNS = `
@@ -55,9 +54,8 @@ const updateProfile = async (freelancerId, profile) => {
   );
 };
 
-const setAvailability = async (user, status) => {
-  await db.query('UPDATE freelancers SET availability_status = $1 WHERE freelancer_id = $2', [status, user.freelancer_id]);
-  emitToUsers([user.user_id], 'availability_updated', { user_id: user.user_id, availability_status: status });
+const setAvailability = async (freelancerId, status) => {
+  await db.query('UPDATE freelancers SET availability_status = $1 WHERE freelancer_id = $2', [status, freelancerId]);
 };
 
 // Each filter is skipped when its value is null.
