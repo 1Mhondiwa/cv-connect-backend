@@ -4,6 +4,7 @@ const router = express.Router();
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const { uploadProfileImage } = require('../middleware/upload');
 const db = require('../config/database');
+const { withSignedContracts } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
 const fs = require('fs-extra');
 const path = require('path');
@@ -918,7 +919,7 @@ router.get('/hired-freelancers', authenticateToken, requireRole(['associate']), 
     
     return res.status(200).json({
       success: true,
-      hired_freelancers: hiredFreelancersResult.rows
+      hired_freelancers: hiredFreelancersResult.rows.map(withSignedContracts)
     });
     
   } catch (error) {

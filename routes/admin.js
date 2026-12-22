@@ -7,6 +7,7 @@ const { uploadProfileImage } = require('../middleware/upload');
 const fs = require('fs-extra');
 const path = require('path');
 const { logActivity } = require('../utils/activityLogger'); // Added for new endpoints
+const { withSignedCv } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
 
 // Get system stats (ESC Admin)
@@ -858,7 +859,7 @@ router.get('/freelancers/:freelancerId/profile', authenticateToken, requireRole(
     const freelancerProfile = {
       ...freelancer,
       skills: skillsResult.rows,
-      cv: cvResult.rows[0] || null,
+      cv: withSignedCv(cvResult.rows[0]) || null,
       completed_jobs: completedJobsResult.rows
     };
     
