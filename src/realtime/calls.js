@@ -9,8 +9,8 @@ const logger = require('../utils/logger');
 
 // Hosts renew live connections every few minutes, and phones change networks.
 // The call itself continues, so the other person only hears of it when someone
-// does not come back.
-const RETURN_TIME = 6000;
+// does not come back. A browser can take ten seconds to notice the drop.
+const RETURN_TIME = 20_000;
 
 // STUN is enough on most home networks. Strict company networks need a TURN
 // relay, configured through the environment.
