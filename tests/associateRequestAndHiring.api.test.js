@@ -290,7 +290,7 @@ describe('Hiring API', () => {
       expect(res.body.message).toMatch(/already hired/i);
     });
 
-    it('rejects when freelancer is engaged in another project', async () => {
+    it('rejects a start date inside another contract, without naming that project', async () => {
       checkFreelancerAvailability.mockResolvedValue({
         success: true,
         is_available: false,
@@ -311,10 +311,12 @@ describe('Hiring API', () => {
         .field('request_id', 1)
         .field('freelancer_id', 1)
         .field('project_title', 'Test')
+        .field('start_date', '2026-11-20')
         .attach('contract_pdf', Buffer.from('%PDF-1.4 test'), 'contract.pdf');
 
       expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/engaged in another project/i);
+      expect(res.body.message).toMatch(/until 1 December 2026/);
+      expect(res.body.message).not.toMatch(/Other Project/);
     });
 
     it('successfully hires a freelancer with contract', async () => {

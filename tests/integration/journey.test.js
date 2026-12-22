@@ -127,7 +127,7 @@ describe('accounts', () => {
     const user = await signIn('associate', 'hr@acme.example');
     expect(user.has_changed_temp_password).toBe(false);
     ids.associateUser = user.user_id;
-    await as('associate').post('/associate/change-password').send({ oldPassword: PASSWORD, newPassword: 'Changed!Pass44' }).expect(200);
+    await as('associate').post('/auth/change-password').send({ oldPassword: PASSWORD, newPassword: 'Changed!Pass44' }).expect(200);
     expect((await signIn('associate', 'hr@acme.example', 'Changed!Pass44')).has_changed_temp_password).toBe(true);
   });
 });

@@ -58,7 +58,7 @@ const HIRES = [
   ['brand', 'sofia', 600, 'hourly', 70, -68, -20, 'completed', true],
   ['app', 'liam', 185000, 'fixed', 50, -48, 30, 'active', true],
   ['stock', 'hana', 560, 'hourly', 33, -30, 24, 'active', false],
-  ['portal', 'amara', 650, 'hourly', 17, -14, 60, 'active', false],
+  ['portal', 'amara', 650, 'hourly', 17, -14, 14, 'active', false],
 ];
 
 // [request, freelancer, type, hours from now, minutes, status, note]

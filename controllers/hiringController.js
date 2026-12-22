@@ -5,6 +5,10 @@ const { logActivity } = require('../utils/activityLogger');
 const { updateExpiredContracts, checkFreelancerAvailability } = require('../utils/contractManager');
 const { removeUpload } = require('../utils/fileStore');
 
+// Whether a new contract would start before a running one ends. Unknown dates count as an overlap.
+const overlaps = (contract, startDate) =>
+  !startDate || !contract.expected_end_date || new Date(startDate) <= new Date(contract.expected_end_date);
+
 // Associate hires a freelancer
 const hireFreelancer = async (req, res) => {
   let client;
@@ -126,13 +130,17 @@ const hireFreelancer = async (req, res) => {
       });
     }
 
-    if (!freelancerAvailability.is_available && freelancerAvailability.active_contracts.length > 0) {
+    const overlap = freelancerAvailability.active_contracts.find((contract) => overlaps(contract, start_date));
+    if (overlap) {
       await client.query('ROLLBACK');
       await removeUpload(req.file);
-      const activeContract = freelancerAvailability.active_contracts[0];
+      // The other project belongs to someone else, so only its end date is named
+      const until = overlap.expected_end_date && new Date(overlap.expected_end_date).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
       return res.status(400).json({
         success: false,
-        message: `This freelancer is currently engaged in another project: "${activeContract.project_title}" (Ends: ${activeContract.expected_end_date || 'TBD'})`
+        message: until
+          ? `This freelancer is working on another project until ${until}. Please choose a later start date.`
+          : 'This freelancer is working on another project that has no end date yet.'
       });
     }
 
