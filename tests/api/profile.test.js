@@ -88,7 +88,7 @@ describe('CV', () => {
   it.each([
     ['a file that is not what its name says', '<html>', 'cv.pdf'],
     ['a type we do not read', 'MZ', 'cv.exe'],
-    ['a file that is too large', Buffer.alloc(11 * 1024 * 1024, 'a'), 'cv.txt']
+    ['a file that is too large', Buffer.alloc(5 * 1024 * 1024, 'a'), 'cv.txt']
   ])('refuses %s', async (_name, content, name) => {
     await upload(content, name).expect(400);
     expect(await countFiles('cvs')).toBe(1);

@@ -13,6 +13,9 @@ const PASSWORD = 'Strong!Pass42';
 const PDF = Buffer.from('%PDF-1.4\n%%EOF');
 const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
 
+// How long a call waits for someone whose connection dropped
+const RETURN_TIME = 300;
+
 let server;
 let io;
 
@@ -21,11 +24,12 @@ const startApi = () => {
   beforeAll(async () => {
     await resetDatabase();
     server = http.createServer(app);
-    io = attachRealtime(server);
+    io = attachRealtime(server, { returnTime: RETURN_TIME });
     await new Promise((resolve) => server.listen(0, resolve));
   });
   afterAll(async () => {
     await io.close();
+    await new Promise((resolve) => setTimeout(resolve, RETURN_TIME + 200));
     await db.pool.end();
   });
 };
@@ -86,8 +90,8 @@ const download = (path) =>
     res.on('end', () => done(null, Buffer.concat(chunks)));
   });
 
-const openSocket = (token) =>
-  connectClient(`http://localhost:${server.address().port}`, { auth: { token }, transports: ['websocket'], reconnection: false });
+const openSocket = (token, port = server.address().port) =>
+  connectClient(`http://localhost:${port}`, { auth: { token }, transports: ['websocket'], reconnection: false });
 
 module.exports = {
   PASSWORD, PDF, PNG, startApi, visitor, as, createAdmin, createEmployee, createFreelancer, createCompany,

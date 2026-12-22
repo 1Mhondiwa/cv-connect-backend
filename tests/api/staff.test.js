@@ -1,5 +1,5 @@
 const db = require('../../src/config/database');
-const { seedDemo } = require('../../src/services/demo');
+const { refreshDemo } = require('../../src/services/demo');
 const { as, createAdmin, createEmployee, createFreelancer, download, startApi, visitor } = require('../helpers/api');
 
 startApi();
@@ -7,7 +7,7 @@ startApi();
 let admin;
 beforeAll(async () => {
   process.env.DEMO_DATA = 'true';
-  await seedDemo();
+  await refreshDemo();
   admin = await createAdmin();
 });
 
@@ -42,11 +42,17 @@ describe('the demo', () => {
     await visitor().post('/api/auth/demo').send({ role: 'admin' }).expect(404);
   });
 
-  it('starts over without touching real accounts or piling up', async () => {
+  it('starts over for the next visitor, but never while someone is using it', async () => {
     const real = await createFreelancer();
     const count = async () => (await db.query('SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM stored_files) AS files')).rows[0];
     const before = await count();
-    await seedDemo();
+    const first = await signInToDemo('associate');
+    await Promise.all([signInToDemo('associate'), signInToDemo('freelancer')]);
+    await as(first).get('/associate/profile').expect(200);
+
+    await db.query(`UPDATE users SET last_login = NOW() - INTERVAL '1 hour' WHERE email LIKE '%@demo.example'`);
+    await signInToDemo('associate');
+    await as(first).get('/associate/profile').expect(401);
     expect(await count()).toEqual(before);
     await as(real).get('/freelancer/profile').expect(200);
   });

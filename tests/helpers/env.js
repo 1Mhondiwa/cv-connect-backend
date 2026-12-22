@@ -18,6 +18,7 @@ Object.assign(process.env, {
   CLIENT_URL: 'http://localhost:3000',
   ADMIN_SECRET_KEY: 'admin-key-for-tests',
   ECS_EMPLOYEE_SECRET_KEY: 'employee-key-for-tests',
+  CRON_SECRET: 'cron-key-for-tests',
   DEMO_DATA: 'false',
   LOG_LEVEL: 'error',
   RESEND_API_KEY: ''
