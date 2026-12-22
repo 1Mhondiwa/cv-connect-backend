@@ -5,6 +5,7 @@
 // Authorization header because browsers and phones open them directly.
 const crypto = require('crypto');
 const path = require('path');
+const { readFile } = require('./fileStore');
 
 const LINK_LIFETIME_SECONDS = 2 * 60 * 60;
 const PRIVATE_FOLDERS = ['cvs', 'contracts', 'signed_contracts'];
@@ -52,27 +53,40 @@ const isValidLink = (folder, filename, { expires, signature }) => {
   return expected.length === given.length && crypto.timingSafeEqual(expected, given);
 };
 
+const sendStoredFile = async (folder, req, res, next) => {
+  try {
+    const { filename } = req.params;
+    const content = await readFile(folder, filename);
+    if (!content) return res.status(404).json({ success: false, message: 'File not found' });
+    return res.type(path.extname(filename) || 'application/octet-stream').send(content);
+  } catch (error) {
+    return next(error);
+  }
+};
+
 // Serves one private folder, only for a valid link.
-const servePrivateFile = (folder, root) => (req, res, next) => {
-  const { filename } = req.params;
-  if (!isValidLink(folder, filename, req.query)) {
+const servePrivateFile = (folder) => (req, res, next) => {
+  if (!isValidLink(folder, req.params.filename, req.query)) {
     return res.status(403).json({
       success: false,
       message: 'This file link is invalid or has expired. Refresh the page and open it again.'
     });
   }
   res.set('Cache-Control', 'private, no-store');
-  return res.sendFile(filename, { root: path.join(root, folder), dotfiles: 'deny', cacheControl: false }, (err) => {
-    if (!err) return;
-    if (res.headersSent) return next(err);
-    res.status(404).json({ success: false, message: 'File not found' });
-  });
+  return sendStoredFile(folder, req, res, next);
+};
+
+// Profile pictures are public, and a new picture always gets a new name.
+const serveProfileImage = (req, res, next) => {
+  res.set('Cache-Control', 'public, max-age=86400');
+  return sendStoredFile('profile_images', req, res, next);
 };
 
 module.exports = {
   LINK_LIFETIME_SECONDS,
   PRIVATE_FOLDERS,
   servePrivateFile,
+  serveProfileImage,
   signCvFilename,
   signUploadPath,
   withSignedContracts,

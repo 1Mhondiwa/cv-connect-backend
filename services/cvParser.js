@@ -1,8 +1,8 @@
 // services/cvParser.js
-const fs = require('fs');
 const path = require('path');
 const pdfParse = require('pdf-parse');
 const mammoth = require('mammoth');
+const WordExtractor = require('word-extractor');
 const logger = require('../utils/logger');
 
 class CVParser {
@@ -26,23 +26,19 @@ class CVParser {
   }
 
   // Enhanced text extraction with better error handling
-  async extractText(filePath) {
+  async extractText(content, filename) {
     try {
-      if (!fs.existsSync(filePath)) {
-        throw new Error(`File does not exist at path: ${filePath}`);
-      }
-      
-      const extension = path.extname(filePath).toLowerCase();
+      const extension = path.extname(filename).toLowerCase();
       let text = '';
      
       if (extension === '.pdf') {
-        text = await this.extractPdfText(filePath);
+        text = await this.extractPdfText(content);
       } else if (extension === '.txt') {
-        text = await this.extractTxtText(filePath);
+        text = await this.extractTxtText(content);
       } else if (extension === '.docx') {
-        text = await this.extractDocxText(filePath);
+        text = await this.extractDocxText(content);
       } else if (extension === '.doc') {
-        text = await this.extractDocText(filePath);
+        text = await this.extractDocText(content);
       } else {
         throw new Error("Unsupported file format. Please upload a PDF, DOCX, DOC, or TXT file.");
       }
@@ -58,10 +54,9 @@ class CVParser {
     }
   }
 
-  async extractPdfText(filePath) {
+  async extractPdfText(content) {
     try {
-      const dataBuffer = fs.readFileSync(filePath);
-      const pdfData = await pdfParse(dataBuffer, {
+      const pdfData = await pdfParse(content, {
         max: 0,
         version: 'v1.10.100'
       });
@@ -77,9 +72,9 @@ class CVParser {
     }
   }
 
-  async extractTxtText(filePath) {
+  async extractTxtText(content) {
     try {
-      const text = fs.readFileSync(filePath, 'utf8');
+      const text = content.toString('utf8');
       const cleanedText = this.cleanExtractedText(text, 'txt');
       logger.cv(`TXT text extracted: ${cleanedText.length} characters`);
       return cleanedText;
@@ -89,11 +84,10 @@ class CVParser {
     }
   }
 
-  async extractDocxText(filePath) {
+  async extractDocxText(content) {
     try {
-      const dataBuffer = fs.readFileSync(filePath);
       const result = await mammoth.extractRawText({
-        buffer: dataBuffer,
+        buffer: content,
         convertImage: mammoth.images.ignoreElement,
         styleMap: []
       });
@@ -109,22 +103,16 @@ class CVParser {
     }
   }
 
-  async extractDocText(filePath) {
+  async extractDocText(content) {
     try {
-      const textract = require('textract');
-      const text = await new Promise((resolve, reject) => {
-        textract.fromFileWithPath(filePath, (error, extractedText) => {
-          if (error) reject(error);
-          else resolve(extractedText || '');
-        });
-      });
-      
+      const document = await new WordExtractor().extract(content);
+      const text = document.getBody();
       const cleanedText = this.cleanExtractedText(text, 'doc');
       logger.cv(`DOC text extracted: ${cleanedText.length} characters`);
       return cleanedText;
     } catch (error) {
       logger.error('DOC parsing error:', error);
-      throw new Error("DOC parsing failed. Please install textract or convert to DOCX format.");
+      throw new Error("DOC parsing failed. Please save the file as DOCX or PDF and try again.");
     }
   }
 
@@ -2369,19 +2357,19 @@ class CVParser {
   }
 
   // Main parsing method
-  async parseCV(filePath) {
-    if (!filePath || typeof filePath !== 'string') {
-      logger.error('Invalid file path provided to parseCV');
+  async parseCV(content, filename) {
+    if (!Buffer.isBuffer(content) || typeof filename !== 'string') {
+      logger.error('Invalid file provided to parseCV');
       return {
-        parsing_error: 'Invalid file path',
+        parsing_error: 'Invalid file',
         parsed_at: new Date().toISOString()
       };
     }
 
     try {
-      logger.cv('Starting CV parsing for:', filePath);
+      logger.cv('Starting CV parsing for:', filename);
       
-      const text = await this.extractText(filePath);
+      const text = await this.extractText(content, filename);
       logger.cv('Text extracted successfully, length:', text.length);
       
       if (!text || text.trim().length === 0) {
@@ -2446,5 +2434,4 @@ class CVParser {
   }
 }
 
-module.exports = new CVParser();
 module.exports = new CVParser();

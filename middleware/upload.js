@@ -1,112 +1,72 @@
 // middleware/upload.js
 const multer = require('multer');
 const path = require('path');
-const fs = require('fs-extra');
+const { databaseStorage } = require('../utils/fileStore');
 
-// Ensure directories exist
-fs.ensureDirSync('./uploads/cvs');
-fs.ensureDirSync('./uploads/profile_images');
-fs.ensureDirSync('./uploads/signed_contracts');
+const MEGABYTE = 1024 * 1024;
 
-// Configure storage for CV uploads
-const cvStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, './uploads/cvs');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const extension = path.extname(file.originalname);
-    cb(null, 'cv-' + uniqueSuffix + extension);
-  }
-});
+const startsWith = (buffer, bytes) => buffer.subarray(0, bytes.length).equals(Buffer.from(bytes));
 
-// Configure storage for profile image uploads
-const profileImageStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, './uploads/profile_images');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const extension = path.extname(file.originalname);
-    cb(null, 'profile-' + uniqueSuffix + extension);
-  }
-});
-
-// Configure storage for signed contract uploads
-const signedContractStorage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, './uploads/signed_contracts');
-  },
-  filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const extension = path.extname(file.originalname);
-    cb(null, 'signed-contract-' + uniqueSuffix + extension);
-  }
-});
-
-// Filter for CV file types
-const cvFileFilter = (req, file, cb) => {
-  const allowedTypes = ['.pdf', '.docx', '.doc', '.txt'];
-  const extension = path.extname(file.originalname).toLowerCase();
-  
-  if (allowedTypes.includes(extension)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Invalid file type. Only PDF, DOCX, DOC, and TXT files are allowed.'), false);
-  }
+// The name of a file proves nothing, so the first bytes are checked too.
+const SIGNATURES = {
+  '.pdf': (buffer) => buffer.subarray(0, 1024).includes('%PDF-'),
+  '.docx': (buffer) => startsWith(buffer, [0x50, 0x4b]),
+  '.doc': (buffer) => startsWith(buffer, [0xd0, 0xcf, 0x11, 0xe0]),
+  '.txt': (buffer) => !buffer.includes(0),
+  '.png': (buffer) => startsWith(buffer, [0x89, 0x50, 0x4e, 0x47]),
+  '.jpg': (buffer) => startsWith(buffer, [0xff, 0xd8, 0xff]),
+  '.jpeg': (buffer) => startsWith(buffer, [0xff, 0xd8, 0xff])
 };
 
-// Filter for image file types
-const imageFileFilter = (req, file, cb) => {
-  const allowedTypes = ['.jpg', '.jpeg', '.png'];
-  const extension = path.extname(file.originalname).toLowerCase();
-  
-  if (allowedTypes.includes(extension)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Invalid file type. Only JPG, JPEG, and PNG files are allowed.'), false);
-  }
+const createUpload = ({ folder, prefix, extensions, message, maxSize }) => {
+  const refuse = () => Object.assign(new Error(message), { status: 400 });
+  return multer({
+    storage: databaseStorage(folder, prefix, (file, buffer) => {
+      if (!SIGNATURES[path.extname(file.originalname).toLowerCase()](buffer)) throw refuse();
+    }),
+    fileFilter: (req, file, done) => {
+      if (extensions.includes(path.extname(file.originalname).toLowerCase())) done(null, true);
+      else done(refuse());
+    },
+    limits: { fileSize: maxSize, files: 1 }
+  });
 };
 
-// Filter for signed contract file types (PDF only for contracts)
-const signedContractFileFilter = (req, file, cb) => {
-  const allowedTypes = ['.pdf'];
-  const extension = path.extname(file.originalname).toLowerCase();
-  
-  if (allowedTypes.includes(extension)) {
-    cb(null, true);
-  } else {
-    cb(new Error('Invalid file type. Only PDF files are allowed for signed contracts.'), false);
-  }
-};
-
-// Create multer instances
-const uploadCV = multer({
-  storage: cvStorage,
-  fileFilter: cvFileFilter,
-  limits: {
-    fileSize: process.env.MAX_FILE_SIZE || 5 * 1024 * 1024 // Default 5MB
-  }
+const uploadCV = createUpload({
+  folder: 'cvs',
+  prefix: 'cv',
+  extensions: ['.pdf', '.docx', '.doc', '.txt'],
+  message: 'Invalid file type. Only PDF, DOCX, DOC, and TXT files are allowed.',
+  maxSize: Number(process.env.MAX_FILE_SIZE) || 5 * MEGABYTE
 });
 
-const uploadProfileImage = multer({
-  storage: profileImageStorage,
-  fileFilter: imageFileFilter,
-  limits: {
-    fileSize: 2 * 1024 * 1024 // 2MB
-  }
+const uploadProfileImage = createUpload({
+  folder: 'profile_images',
+  prefix: 'profile',
+  extensions: ['.jpg', '.jpeg', '.png'],
+  message: 'Invalid file type. Only JPG, JPEG, and PNG files are allowed.',
+  maxSize: 2 * MEGABYTE
 });
 
-const uploadSignedContract = multer({
-  storage: signedContractStorage,
-  fileFilter: signedContractFileFilter,
-  limits: {
-    fileSize: 10 * 1024 * 1024 // 10MB for contracts
-  }
+const uploadContract = createUpload({
+  folder: 'contracts',
+  prefix: 'contract',
+  extensions: ['.pdf'],
+  message: 'Only PDF files are allowed',
+  maxSize: 10 * MEGABYTE
+});
+
+const uploadSignedContract = createUpload({
+  folder: 'signed_contracts',
+  prefix: 'signed-contract',
+  extensions: ['.pdf'],
+  message: 'Invalid file type. Only PDF files are allowed for signed contracts.',
+  maxSize: 10 * MEGABYTE
 });
 
 module.exports = {
   uploadCV,
   uploadProfileImage,
+  uploadContract,
   uploadSignedContract
 };

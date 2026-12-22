@@ -8,26 +8,24 @@ jest.mock('../config/database', () => ({
   query: jest.fn()
 }));
 
-const fs = require('fs-extra');
-const path = require('path');
 const jwt = require('jsonwebtoken');
 const request = require('supertest');
 const { app } = require('../app');
 const db = require('../config/database');
 const { LINK_LIFETIME_SECONDS, signCvFilename, signUploadPath } = require('../utils/fileLinks');
 
-const uploads = path.join(__dirname, '../uploads');
 const name = `file-links-test-${process.pid}.pdf`;
 const folders = ['cvs', 'contracts', 'signed_contracts', 'profile_images', 'other'];
 
-beforeAll(() => {
-  folders.forEach((folder) => fs.outputFileSync(path.join(uploads, folder, name), `private ${folder}`));
-});
+const files = Object.fromEntries(folders.map((folder) => [`${folder}/${name}`, Buffer.from(`private ${folder}`)]));
 
-afterAll(() => {
-  folders.forEach((folder) => fs.removeSync(path.join(uploads, folder, name)));
-  fs.removeSync(path.join(uploads, 'other'));
-});
+const answerFiles = async (sql, params) => {
+  if (!sql.includes('"Stored_File"')) return { rowCount: 0, rows: [] };
+  const content = files[params.join('/')];
+  return { rows: content ? [{ content }] : [] };
+};
+
+beforeEach(() => db.query.mockImplementation(answerFiles));
 
 afterEach(() => jest.restoreAllMocks());
 
@@ -89,7 +87,8 @@ describe('private file links', () => {
 
 describe('GET /api/associate/hired-freelancers', () => {
   it('returns contract links that open', async () => {
-    db.query.mockImplementation(async (sql) => {
+    db.query.mockImplementation(async (sql, params) => {
+      if (sql.includes('"Stored_File"')) return answerFiles(sql, params);
       if (sql.includes('FROM "User"')) return { rowCount: 1, rows: [{ user_id: 3, user_type: 'associate', is_active: true, is_verified: true }] };
       if (sql.includes('contract_pdf_path')) return { rowCount: 1, rows: [{ hire_id: 1, contract_pdf_path: `/uploads/contracts/${name}`, signed_contract_pdf_path: null }] };
       return { rowCount: 1, rows: [{ associate_id: 10 }] };
