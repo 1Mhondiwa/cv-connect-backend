@@ -5,10 +5,10 @@ const { Server } = require('socket.io');
 const logger = require('../utils/logger');
 const { allowedOrigins } = require('../config/origins');
 const accounts = require('../services/accounts');
+const { emitToUsers, listen, userRoom } = require('../services/liveEvents');
 const messages = require('../services/messages');
 const { userIdFrom } = require('../utils/tokens');
-const { emitToUsers, setLiveServer, userRoom } = require('../utils/liveEvents');
-const { createCalls } = require('./calls');
+const { registerCalls } = require('./calls');
 
 const authenticateSocket = async (socket, next) => {
   try {
@@ -45,7 +45,7 @@ const registerTyping = (socket) => {
       }
       const recipient = recipients.get(conversationId);
       if (!recipient) return;
-      emitToUsers([recipient], 'user_typing', {
+      await emitToUsers([recipient], 'user_typing', {
         conversation_id: conversationId,
         user_id: userId,
         typing: Boolean(data.typing)
@@ -56,22 +56,59 @@ const registerTyping = (socket) => {
   });
 };
 
-const attachRealtime = (server) => {
+// Keeps one connection for live events while anyone is here. If it breaks,
+// events could be missed, so everyone reconnects and catches up.
+const createListener = (io) => {
+  const deliver = ({ rooms, event, data }) => io.to(rooms).emit(event, data);
+  const reconnectEveryone = () => {
+    listening = null;
+    io.sockets.sockets.forEach((socket) => socket.conn.close());
+  };
+  let people = 0;
+  let listening = null;
+
+  const leave = async () => {
+    people -= 1;
+    if (people > 0) return;
+    const stop = await listening?.catch(() => null);
+    if (people > 0) return;
+    listening = null;
+    await stop?.();
+  };
+  const enter = async () => {
+    people += 1;
+    try {
+      listening ??= listen(deliver, reconnectEveryone);
+      await listening;
+    } catch (error) {
+      listening = null;
+      throw error;
+    }
+  };
+  return { enter, leave };
+};
+
+const attachRealtime = (server, options) => {
   const io = new Server(server, {
-    cors: { origin: allowedOrigins, methods: ['GET', 'POST'], credentials: true },
+    cors: { origin: allowedOrigins },
     maxHttpBufferSize: 1e5
   });
-  const calls = createCalls(io);
+  const listener = createListener(io);
 
   io.use(authenticateSocket);
+  io.use((socket, next) => {
+    listener.enter().then(() => next(), (error) => {
+      logger.error('Could not listen for live events:', error);
+      next(new Error('Server error'));
+    });
+    // Also covers someone who gives up before the connection is ready
+    socket.conn.once('close', () => listener.leave());
+  });
   io.on('connection', (socket) => {
-    logger.debug(`User ${socket.user.user_id} connected`);
     socket.join(userRoom(socket.user.user_id));
     registerTyping(socket);
-    calls.register(socket);
+    registerCalls(socket, options);
   });
-
-  setLiveServer(io);
   return io;
 };
 

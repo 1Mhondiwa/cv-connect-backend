@@ -16,7 +16,7 @@ const updateProfile = async (req, res) => {
 
 const setAvailability = async (req, res) => {
   const { availability_status: status } = req.body;
-  await freelancers.setAvailability(req.user, status);
+  await freelancers.setAvailability(req.user.freelancer_id, status);
   await activities.record(req.user, 'Availability Updated', `Changed availability to ${status}`);
   res.json({ success: true, message: `Availability status updated to ${status}`, availability_status: status });
 };

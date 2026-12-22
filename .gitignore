@@ -41,3 +41,6 @@ Thumbs.db
 
 # Agent instructions
 AGENTS.md
+# Vercel
+.vercel
+.env.local

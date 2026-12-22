@@ -34,6 +34,14 @@ it('only lets the website read its answers', async () => {
   expect(other.headers['access-control-allow-origin']).toBeUndefined();
 });
 
+it('runs the nightly job only for the scheduler', async () => {
+  const run = (secret) => visitor().get('/api/jobs/nightly').set('Authorization', `Bearer ${secret}`);
+  await db.query(`INSERT INTO rate_limits (key, hits, resets_at) VALUES ('old', 1, NOW() - INTERVAL '1 minute')`);
+  await run('wrong').expect(401);
+  await run('cron-key-for-tests').expect(200);
+  expect((await db.query('SELECT 1 FROM rate_limits')).rowCount).toBe(0);
+});
+
 it('applies each migration once', async () => {
   expect(await migrate()).toEqual([]);
 });

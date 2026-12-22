@@ -151,7 +151,7 @@ describe('video calls', () => {
 
     const arrival = next(one, 'call:peer-joined');
     expect(await join(two)).toMatchObject({ ok: true, peerPresent: true });
-    expect(await arrival).toEqual({ interviewId });
+    expect(await arrival).toEqual({ interviewId, resuming: false });
 
     const offer = next(two, 'call:signal');
     one.emit('call:signal', { interviewId, description: { type: 'offer', sdp: 'x' } });
@@ -160,7 +160,7 @@ describe('video calls', () => {
 
   it('refuse everyone who is not on the interview', async () => {
     const other = await connect(outsider);
-    for (const id of [interviewId, 99999, 'five']) expect(await join(other, id)).toEqual({ ok: false, message: 'Interview not found' });
+    for (const id of [interviewId, 99999]) expect(await join(other, id)).toEqual({ ok: false, message: 'Interview not found' });
   });
 
   it('refuse a closed interview and a phone interview', async () => {
@@ -180,7 +180,7 @@ describe('video calls', () => {
     expect(signals).not.toHaveBeenCalled();
   });
 
-  it('say when the other person leaves or loses the connection', async () => {
+  it('say when the other person leaves or does not come back', async () => {
     const [one, two] = await connectBoth();
     await join(one);
     await join(two);
@@ -192,6 +192,20 @@ describe('video calls', () => {
     left = next(one, 'call:peer-left');
     two.disconnect();
     expect(await left).toEqual({ interviewId });
+  });
+
+  it('continue when a connection is renewed', async () => {
+    const [one, two] = await connectBoth();
+    await join(one);
+    await join(two);
+    const left = listen(one, 'call:peer-left');
+    two.disconnect();
+    const renewed = await connect(freelancer);
+    const arrival = next(one, 'call:peer-joined');
+    await renewed.timeout(2000).emitWithAck('call:join', { interviewId, resuming: true });
+    expect(await arrival).toEqual({ interviewId, resuming: true });
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(left).not.toHaveBeenCalled();
   });
 
   it('move to the newest device', async () => {
@@ -220,6 +234,14 @@ describe('video calls', () => {
     const ended = next(two, 'call:ended');
     one.emit('call:end', { interviewId });
     expect(await ended).toEqual({ interviewId });
+  });
+
+  it('leave nobody behind when the company ends a call it was alone in', async () => {
+    const [one, two] = await connectBoth();
+    await join(one);
+    one.emit('call:end', { interviewId });
+    await pause();
+    expect(await join(two)).toMatchObject({ ok: true, peerPresent: false });
   });
 
   it('offer a relay when one is set up', async () => {

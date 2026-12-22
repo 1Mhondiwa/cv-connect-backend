@@ -2,7 +2,7 @@ const db = require('../config/database');
 const notifications = require('./notifications');
 const talentRequests = require('./talentRequests');
 const { badRequest, conflict, forbidden, notFound } = require('../utils/errors');
-const { emitToUsers } = require('../utils/liveEvents');
+const { emitToUsers } = require('./liveEvents');
 const logger = require('../utils/logger');
 
 const TYPES = ['video', 'phone', 'in_person'];
@@ -75,7 +75,7 @@ const schedule = async (user, details) => {
   if (!created) throw conflict('An interview with this freelancer is already planned for this request');
   const interview = await findInterview(created.interview_id);
   await invite(interview, request, user, details.invitation_message);
-  pushUpdate(interview, interview.status);
+  await pushUpdate(interview, interview.status);
   return interview;
 };
 
@@ -110,7 +110,7 @@ const respond = async (user, interviewId, response) => {
     await setStatus(interviewId, status, client);
     return found;
   });
-  pushUpdate(interview, status);
+  await pushUpdate(interview, status);
 };
 
 const changeStatus = async (user, interviewId, status) => {
@@ -123,7 +123,7 @@ const changeStatus = async (user, interviewId, status) => {
     await setStatus(interviewId, status, client);
     return found;
   });
-  pushUpdate(interview, status);
+  await pushUpdate(interview, status);
 };
 
 const addFeedback = async (user, interviewId, feedback) => {

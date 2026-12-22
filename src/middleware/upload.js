@@ -4,6 +4,9 @@ const { databaseStorage } = require('../services/files');
 const { badRequest } = require('../utils/errors');
 
 const MEGABYTE = 1024 * 1024;
+// Vercel refuses requests above 4.5 MB, so documents stay below that.
+const DOCUMENT_SIZE = 4 * MEGABYTE;
+const PICTURE_SIZE = 2 * MEGABYTE;
 
 const startsWith = (...bytes) => (buffer) => buffer.subarray(0, bytes.length).equals(Buffer.from(bytes));
 
@@ -21,7 +24,7 @@ const SIGNATURES = {
 const extensionOf = (file) => path.extname(file.originalname).toLowerCase();
 
 // Middleware that accepts one file in `field` and saves it in `folder`.
-const acceptFile = ({ field, folder, extensions, megabytes, message }) =>
+const acceptFile = ({ field, folder, extensions, maxSize, message }) =>
   multer({
     storage: databaseStorage(folder, (file, buffer) => {
       if (!SIGNATURES[extensionOf(file)](buffer)) throw badRequest(message);
@@ -30,7 +33,7 @@ const acceptFile = ({ field, folder, extensions, megabytes, message }) =>
       if (extensions.includes(extensionOf(file))) done(null, true);
       else done(badRequest(message));
     },
-    limits: { fileSize: megabytes * MEGABYTE, files: 1 },
+    limits: { fileSize: maxSize, files: 1 },
     // Keeps accents in file names
     defParamCharset: 'utf8'
   }).single(field);
@@ -39,7 +42,7 @@ const acceptCv = acceptFile({
   field: 'cv',
   folder: 'cvs',
   extensions: ['.pdf', '.docx', '.doc', '.txt'],
-  megabytes: 10,
+  maxSize: DOCUMENT_SIZE,
   message: 'Please choose a PDF, DOCX, DOC or TXT file'
 });
 
@@ -47,7 +50,7 @@ const acceptPicture = acceptFile({
   field: 'image',
   folder: 'profile_images',
   extensions: ['.jpg', '.jpeg', '.png'],
-  megabytes: 2,
+  maxSize: PICTURE_SIZE,
   message: 'Please choose a JPG or PNG picture'
 });
 
@@ -55,7 +58,7 @@ const acceptContract = acceptFile({
   field: 'contract_pdf',
   folder: 'contracts',
   extensions: ['.pdf'],
-  megabytes: 10,
+  maxSize: DOCUMENT_SIZE,
   message: 'The contract must be a PDF file'
 });
 
@@ -63,7 +66,7 @@ const acceptSignedContract = acceptFile({
   field: 'signed_contract',
   folder: 'signed_contracts',
   extensions: ['.pdf'],
-  megabytes: 10,
+  maxSize: DOCUMENT_SIZE,
   message: 'The signed contract must be a PDF file'
 });
 

@@ -1,7 +1,8 @@
 // Signing in, and everything about passwords
+const { waitUntil } = require('@vercel/functions');
 const crypto = require('crypto');
 const db = require('../config/database');
-const { DEMO_ACCOUNTS } = require('./demo');
+const { DEMO_ACCOUNTS, refreshDemo } = require('./demo');
 const { findUser } = require('./accounts');
 const { sendEmail } = require('./mail');
 const { badRequest, forbidden, notFound, unauthorized } = require('../utils/errors');
@@ -25,9 +26,9 @@ const signIn = async (email, password) => {
 
 // Lets a visitor try the app as an invented company or freelancer.
 const signInToDemo = async (role) => {
-  const email = process.env.DEMO_DATA === 'true' && Object.hasOwn(DEMO_ACCOUNTS, role) && DEMO_ACCOUNTS[role];
-  const { rows: [user] } = await db.query('SELECT user_id FROM users WHERE email = $1 AND is_active', [email || null]);
-  if (!user) throw notFound('The demo is not available');
+  if (process.env.DEMO_DATA !== 'true' || !Object.hasOwn(DEMO_ACCOUNTS, role)) throw notFound('The demo is not available');
+  await refreshDemo();
+  const { rows: [user] } = await db.query('SELECT user_id FROM users WHERE email = $1', [DEMO_ACCOUNTS[role]]);
   return start(user.user_id);
 };
 
@@ -55,8 +56,9 @@ const requestReset = async (email) => {
     [hash(token), email]
   );
   if (rowCount === 0) return undefined;
-  // Not awaited: the answer must not take longer when the account exists
-  sendEmail({
+  // The answer must not take longer when the account exists, so the email is
+  // sent after it.
+  waitUntil(sendEmail({
     to: email,
     subject: 'Reset your CV Connect password',
     text: `Someone asked to reset the password for this CV Connect account.
@@ -65,7 +67,7 @@ Choose a new password here, within one hour:
 ${process.env.CLIENT_URL}/reset-password?token=${token}
 
 If this wasn't you, you can ignore this email.`
-  });
+  }));
   return token;
 };
 

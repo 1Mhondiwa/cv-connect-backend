@@ -2,14 +2,17 @@
 require('../src/config/env');
 const fs = require('fs');
 const path = require('path');
-const { pool } = require('../src/config/database');
+const { Client } = require('pg');
+const { directConnection } = require('../src/config/database');
 
 const migrationsDir = path.join(__dirname, '..', 'migrations');
 // Any fixed number: it stops two servers from migrating at the same time.
 const LOCK_ID = 724001;
 
 const migrate = async () => {
-  const client = await pool.connect();
+  // The lock belongs to a connection, so this cannot go through a shared pool
+  const client = new Client(directConnection);
+  await client.connect();
   try {
     await client.query('SELECT pg_advisory_lock($1)', [LOCK_ID]);
     await client.query(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -33,7 +36,7 @@ const migrate = async () => {
     return pending;
   } finally {
     await client.query('SELECT pg_advisory_unlock($1)', [LOCK_ID]).catch(() => {});
-    client.release();
+    await client.end();
   }
 };
 
@@ -45,6 +48,5 @@ if (require.main === module) {
     .catch((error) => {
       console.error(`Migration failed: ${error.message}`);
       process.exitCode = 1;
-    })
-    .finally(() => pool.end());
+    });
 }
