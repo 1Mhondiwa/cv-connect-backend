@@ -25,15 +25,15 @@ module.exports = [
       // introduced. Kept as warnings so they are visible without failing the
       // build — to be tightened as they are fixed.
       'no-useless-escape': 'warn',
-      'no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
+      'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
       'preserve-caught-error': 'warn',
       'no-useless-assignment': 'warn',
     },
   },
   {
-    files: ['utils/logger.js'],
+    files: ['utils/logger.js', 'scripts/**'],
     rules: {
-      // logger.js is the sanctioned console wrapper
+      // logger.js is the sanctioned console wrapper, and scripts talk to a terminal
       'no-console': 'off',
     },
   },
