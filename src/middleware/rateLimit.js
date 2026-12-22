@@ -1,4 +1,5 @@
 const rateLimit = require('express-rate-limit');
+const { PgRateLimitStore } = require('../services/rateLimitStore');
 
 const limiter = (options) =>
   rateLimit({
@@ -11,10 +12,11 @@ const limiter = (options) =>
   });
 
 // Guessing a password or a secret key gets slow after a few failures.
-const signInLimiter = limiter({ windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true });
+const signInLimiter = limiter({ store: new PgRateLimitStore('sign-in'), windowMs: 15 * 60 * 1000, limit: 10, skipSuccessfulRequests: true });
 // Public forms that create records or send email
-const publicFormLimiter = limiter({ windowMs: 60 * 60 * 1000, limit: 10 });
-// Page views are frequent, but not this frequent
+const publicFormLimiter = limiter({ store: new PgRateLimitStore('form'), windowMs: 60 * 60 * 1000, limit: 10 });
+// Page views are frequent, but not this frequent. Counting them roughly is
+// enough, so this stays in memory.
 const visitLimiter = limiter({ windowMs: 60 * 1000, limit: 60 });
 
 module.exports = { signInLimiter, publicFormLimiter, visitLimiter };
