@@ -1,8 +1,16 @@
 // Signaling for interview video calls. Audio and video travel directly between
-// the two people; this only introduces them to each other. A call belongs to
-// one interview and admits exactly the company and the freelancer on it.
-const { CLOSED, findInterview } = require('../services/interviews');
+// the two people; this only introduces them to each other.
+const { waitUntil } = require('@vercel/functions');
+const { setTimeout: wait } = require('timers/promises');
+const calls = require('../services/calls');
+const { emitTo } = require('../services/liveEvents');
+const { HttpError } = require('../utils/errors');
 const logger = require('../utils/logger');
+
+// Hosts renew live connections every few minutes, and phones change networks.
+// The call itself continues, so the other person only hears of it when someone
+// does not come back.
+const RETURN_TIME = 6000;
 
 // STUN is enough on most home networks. Strict company networks need a TURN
 // relay, configured through the environment.
@@ -18,96 +26,66 @@ const iceServers = () => {
   return servers;
 };
 
-const createCalls = (io) => {
-  // interview id -> Map(user id -> socket id)
-  const calls = new Map();
-
-  const peerOf = (interviewId, userId) => {
-    for (const [memberId, socketId] of calls.get(interviewId) || []) {
-      if (memberId !== userId) return socketId;
-    }
-    return undefined;
-  };
-
-  const isInCall = (socket, interviewId) =>
-    calls.get(interviewId)?.get(socket.user.user_id) === socket.id;
-
-  const leave = (socket, interviewId) => {
-    if (!isInCall(socket, interviewId)) return;
-    const members = calls.get(interviewId);
-    members.delete(socket.user.user_id);
-    if (members.size === 0) calls.delete(interviewId);
-    const peer = peerOf(interviewId, socket.user.user_id);
-    if (peer) io.to(peer).emit('call:peer-left', { interviewId });
-  };
-
-  const register = (socket) => {
-    const userId = socket.user.user_id;
-    const joined = new Set();
-
-    socket.on('call:join', async (data, reply) => {
-      if (typeof reply !== 'function') return;
-      const interviewId = Number(data?.interviewId);
-      const refuse = (message) => reply({ ok: false, message });
-      if (!Number.isInteger(interviewId)) return refuse('Interview not found');
-
-      try {
-        const interview = await findInterview(interviewId);
-        const isAssociate = interview?.associate_user_id === userId;
-        // The same answer for "does not exist" and "not yours".
-        if (!interview || (!isAssociate && interview.freelancer_user_id !== userId)) {
-          return refuse('Interview not found');
-        }
-        if (interview.interview_type !== 'video') return refuse('This is not a video interview');
-        if (CLOSED.includes(interview.status)) return refuse('This interview has ended');
-        if (!socket.connected) return undefined;
-
-        if (!calls.has(interviewId)) calls.set(interviewId, new Map());
-        const members = calls.get(interviewId);
-
-        // One device per person: the newest one takes over.
-        const previous = members.get(userId);
-        if (previous && previous !== socket.id) {
-          io.to(previous).emit('call:replaced', { interviewId });
-        }
-        members.set(userId, socket.id);
-        joined.add(interviewId);
-
-        // Whoever is already there makes the offer, so the two never collide.
-        const peer = peerOf(interviewId, userId);
-        reply({ ok: true, iceServers: iceServers(), peerPresent: Boolean(peer) });
-        if (peer) io.to(peer).emit('call:peer-joined', { interviewId });
-      } catch (error) {
-        logger.error('Join call error:', error);
-        refuse('Could not join the call. Please try again.');
-      }
-      return undefined;
-    });
-
-    socket.on('call:signal', (data) => {
-      const interviewId = Number(data?.interviewId);
-      if (!isInCall(socket, interviewId)) return;
-      const peer = peerOf(interviewId, userId);
-      if (!peer) return;
-      const { description, candidate } = data;
-      io.to(peer).emit('call:signal', { interviewId, description, candidate });
-    });
-
-    socket.on('call:leave', (data) => leave(socket, Number(data?.interviewId)));
-
-    // The company can close the call for both sides.
-    socket.on('call:end', (data) => {
-      const interviewId = Number(data?.interviewId);
-      if (socket.user.user_type !== 'associate' || !isInCall(socket, interviewId)) return;
-      const peer = peerOf(interviewId, userId);
-      if (peer) io.to(peer).emit('call:ended', { interviewId });
-      calls.delete(interviewId);
-    });
-
-    socket.on('disconnect', () => joined.forEach((interviewId) => leave(socket, interviewId)));
-  };
-
-  return { register };
+const tell = async (connectionId, event, data) => {
+  if (connectionId) await emitTo([connectionId], event, data);
 };
 
-module.exports = { createCalls, iceServers };
+const registerCalls = (socket, { returnTime = RETURN_TIME } = {}) => {
+  const { user_id: userId, user_type: userType } = socket.user;
+  const joined = new Set();
+  let work = Promise.resolve();
+
+  // One after another: a video call only starts when its signals keep their order.
+  const on = (event, handle) =>
+    socket.on(event, (data, reply) => {
+      const interviewId = Number(data?.interviewId);
+      if (!Number.isInteger(interviewId)) return;
+      work = work
+        .then(() => handle(interviewId, data, reply))
+        .catch((error) => logger.error(`${event} failed:`, error));
+    });
+
+  const leave = async (interviewId) => {
+    joined.delete(interviewId);
+    await tell(await calls.leave(interviewId, socket.id), 'call:peer-left', { interviewId });
+  };
+
+  on('call:join', async (interviewId, { resuming }, reply) => {
+    if (typeof reply !== 'function') return;
+    try {
+      const { peer, previous } = await calls.join(interviewId, userId, socket.id);
+      joined.add(interviewId);
+      if (previous !== socket.id) await tell(previous, 'call:replaced', { interviewId });
+      // Whoever is already there makes the offer, so the two never collide
+      reply({ ok: true, iceServers: iceServers(), peerPresent: Boolean(peer) });
+      await tell(peer, 'call:peer-joined', { interviewId, resuming: Boolean(resuming) });
+    } catch (error) {
+      if (!(error instanceof HttpError)) logger.error('Join call error:', error);
+      reply({ ok: false, message: error instanceof HttpError ? error.message : 'Could not join the call. Please try again.' });
+    }
+  });
+
+  on('call:signal', async (interviewId, { description, candidate }) => {
+    await tell(await calls.findPeer(interviewId, socket.id), 'call:signal', { interviewId, description, candidate });
+  });
+
+  on('call:leave', leave);
+
+  // The company can close the call for both sides.
+  on('call:end', async (interviewId) => {
+    if (userType !== 'associate') return;
+    joined.delete(interviewId);
+    await tell(await calls.end(interviewId, socket.id), 'call:ended', { interviewId });
+  });
+
+  socket.on('disconnect', () => {
+    const leaveLater = async () => {
+      await wait(returnTime);
+      await work;
+      await Promise.all([...joined].map(leave));
+    };
+    if (joined.size > 0) waitUntil(leaveLater().catch((error) => logger.error('Leaving a call failed:', error)));
+  });
+};
+
+module.exports = { registerCalls };
