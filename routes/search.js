@@ -3,6 +3,7 @@ const express = require('express');
 const router = express.Router();
 const { authenticateToken, requireRole } = require('../middleware/auth');
 const db = require('../config/database');
+const { withSignedCv } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
 
 // FIXED VERSION - Handles PostgreSQL JSON aggregation properly
@@ -366,7 +367,7 @@ router.get('/freelancers/:id', authenticateToken, requireRole(['associate', 'adm
     const freelancerDetails = {
       ...freelancer,
       skills: skillsResult.rows,
-      cv: cvResult.rows[0] || null,
+      cv: withSignedCv(cvResult.rows[0]) || null,
       completed_jobs: completedJobsResult.rows
     };
     

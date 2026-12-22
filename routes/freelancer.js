@@ -9,6 +9,7 @@ const { syncCVDataWithProfile } = require('../utils/profileSync');
 const fs = require('fs-extra');
 const path = require('path');
 const db = require('../config/database');
+const { signCvFilename, signUploadPath, withSignedContracts, withSignedCv } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
 const { logActivity } = require('../utils/activityLogger');
 
@@ -163,7 +164,7 @@ router.get('/profile', authenticateToken, requireRole(['freelancer']), async (re
       ...userResult.rows[0],
       ...freelancerResult.rows[0],
       skills: skillsResult.rows,
-      cv: cvData || null,
+      cv: withSignedCv(cvData) || null,
       completed_jobs: completedJobsResult.rows
     };
     
@@ -1928,7 +1929,7 @@ router.get('/hiring/history', authenticateToken, requireRole(['freelancer']), as
 
     return res.status(200).json({
       success: true,
-      hiring_history: hiringHistoryResult.rows
+      hiring_history: hiringHistoryResult.rows.map(withSignedContracts)
     });
 
   } catch (error) {
@@ -2012,7 +2013,7 @@ router.post('/contract/:hireId/upload-signed', authenticateToken, requireRole(['
       message: 'Signed contract uploaded successfully',
       data: {
         hire_id: hireId,
-        signed_contract_path: signedContractPath,
+        signed_contract_path: signUploadPath(signedContractPath),
         uploaded_at: new Date().toISOString()
       }
     });
