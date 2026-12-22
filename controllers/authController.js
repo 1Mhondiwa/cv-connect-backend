@@ -3,6 +3,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const db = require('../config/database');
+const { DEMO_ACCOUNTS } = require('../services/demoData');
 const logger = require('../utils/logger');
 const { validatePassword } = require('../utils/passwordValidator');
 const { sendEmail } = require('../utils/mailer');
@@ -185,6 +186,62 @@ const addAssociate = async (req, res) => {
   }
 };
 
+// Answers a successful sign-in with a token and the details the apps show.
+const startSession = async (res, user) => {
+  // Update last login
+  await db.query(
+    'UPDATE "User" SET last_login = NOW() WHERE user_id = $1',
+    [user.user_id]
+  );
+  
+  // Generate token
+  const token = generateToken(user.user_id);
+  logger.auth('Token generated', { user_id: user.user_id });
+  
+  // Return different data based on user type
+  let userData = {
+    user_id: user.user_id,
+    email: user.email,
+    user_type: user.user_type,
+    is_active: user.is_active,
+    is_verified: user.is_verified,
+    has_changed_temp_password: user.has_changed_temp_password
+  };
+  
+  if (user.user_type === 'freelancer') {
+    const freelancerResult = await db.query(
+      'SELECT freelancer_id, first_name, last_name, phone, profile_picture_url FROM "Freelancer" WHERE user_id = $1',
+      [user.user_id]
+    );
+    
+    if (freelancerResult.rowCount > 0) {
+      userData = {
+        ...userData,
+        ...freelancerResult.rows[0]
+      };
+    }
+  } else if (user.user_type === 'associate') {
+    const associateResult = await db.query(
+      'SELECT associate_id, industry, contact_person, phone FROM "Associate" WHERE user_id = $1',
+      [user.user_id]
+    );
+    
+    if (associateResult.rowCount > 0) {
+      userData = {
+        ...userData,
+        ...associateResult.rows[0]
+      };
+    }
+  }
+  
+  return res.status(200).json({
+    success: true,
+    message: 'Login successful',
+    token,
+    user: userData
+  });
+};
+
 // User login (admin, associate, freelancer)
 const login = async (req, res) => {
   try {
@@ -230,58 +287,7 @@ const login = async (req, res) => {
       });
     }
     
-    // Update last login
-    await db.query(
-      'UPDATE "User" SET last_login = NOW() WHERE user_id = $1',
-      [user.user_id]
-    );
-    
-    // Generate token
-    const token = generateToken(user.user_id);
-    logger.auth('Token generated', { user_id: user.user_id });
-    
-    // Return different data based on user type
-    let userData = {
-      user_id: user.user_id,
-      email: user.email,
-      user_type: user.user_type,
-      is_active: user.is_active,
-      is_verified: user.is_verified,
-      has_changed_temp_password: user.has_changed_temp_password
-    };
-    
-    if (user.user_type === 'freelancer') {
-      const freelancerResult = await db.query(
-        'SELECT freelancer_id, first_name, last_name, phone, profile_picture_url FROM "Freelancer" WHERE user_id = $1',
-        [user.user_id]
-      );
-      
-      if (freelancerResult.rowCount > 0) {
-        userData = {
-          ...userData,
-          ...freelancerResult.rows[0]
-        };
-      }
-    } else if (user.user_type === 'associate') {
-      const associateResult = await db.query(
-        'SELECT associate_id, industry, contact_person, phone FROM "Associate" WHERE user_id = $1',
-        [user.user_id]
-      );
-      
-      if (associateResult.rowCount > 0) {
-        userData = {
-          ...userData,
-          ...associateResult.rows[0]
-        };
-      }
-    }
-    
-    return res.status(200).json({
-      success: true,
-      message: 'Login successful',
-      token,
-      user: userData
-    });
+    return await startSession(res, user);
   } catch (error) {
     logger.error('Login error:', error);
     return res.status(500).json({
@@ -289,6 +295,21 @@ const login = async (req, res) => {
       message: 'Internal server error',
       error: error.message
     });
+  }
+};
+
+// Lets a visitor try the app as an invented company or freelancer.
+const demoLogin = async (req, res) => {
+  try {
+    const email = process.env.DEMO_DATA === 'true' && Object.hasOwn(DEMO_ACCOUNTS, req.body.role) && DEMO_ACCOUNTS[req.body.role];
+    const result = email && await db.query('SELECT * FROM "User" WHERE email = $1 AND is_active', [email]);
+    if (!result?.rowCount) {
+      return res.status(404).json({ success: false, message: 'The demo is not available' });
+    }
+    return await startSession(res, result.rows[0]);
+  } catch (error) {
+    logger.error('Demo login error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
   }
 };
 
@@ -660,6 +681,7 @@ module.exports = {
   registerFreelancer,
   addAssociate,
   login,
+  demoLogin,
   requestPasswordReset,
   resetPassword,
   createAdmin,

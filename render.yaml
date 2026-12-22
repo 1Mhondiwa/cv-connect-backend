@@ -27,6 +27,9 @@ services:
         generateValue: true
       - key: CLIENT_URL
         value: https://cv-connect-app.vercel.app
+      # Invented accounts that visitors can try without signing up
+      - key: DEMO_DATA
+        value: "true"
       - key: LOG_LEVEL
         value: info
       # Optional: password reset emails

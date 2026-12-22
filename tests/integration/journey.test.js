@@ -14,6 +14,7 @@ const db = require('../../config/database');
 const { app } = require('../../app');
 const { migrate } = require('../../scripts/migrate');
 const { attachRealtime } = require('../../realtime');
+const { seedDemo } = require('../../services/demoData');
 
 const PASSWORD = 'Strong!Pass42';
 const PDF = Buffer.from('%PDF-1.4\n%%EOF');
@@ -56,6 +57,10 @@ const download = (path) => request(server).get(path).buffer(true).parse((res, do
 });
 
 beforeAll(async () => {
+  // This test empties the database, so it only ever runs on a local one.
+  if (process.env.DATABASE_URL || !['localhost', '127.0.0.1'].includes(process.env.DB_HOST)) {
+    throw new Error('Set DB_HOST to a local database that may be emptied');
+  }
   await db.query('DROP SCHEMA public CASCADE');
   await db.query('CREATE SCHEMA public');
   await migrate();
@@ -305,4 +310,27 @@ it('slows down password guessing', async () => {
   for (let i = 0; i < 10; i += 1) await guess().expect(401);
   await guess().expect(429);
   delete process.env.TEST_RATE_LIMITS;
+});
+
+describe('demo', () => {
+  afterAll(() => delete process.env.DEMO_DATA);
+
+  it('stays closed unless it is switched on', async () => {
+    await request(server).post('/api/auth/demo').send({ role: 'associate' }).expect(404);
+  });
+
+  it('can be rebuilt over itself and signs in as a company or a freelancer', async () => {
+    process.env.DEMO_DATA = 'true';
+    await seedDemo();
+    await seedDemo();
+    for (const [role, path] of [['associate', '/associate/freelancer-requests'], ['freelancer', '/freelancer/hiring/history']]) {
+      const res = await request(server).post('/api/auth/demo').send({ role }).expect(200);
+      tokens.demo = res.body.token;
+      expect(res.body.user.user_type).toBe(role);
+      await as('demo').get(path).expect(200);
+    }
+    for (const role of ['admin', 'ecs_employee', 'constructor', undefined]) {
+      await request(server).post('/api/auth/demo').send({ role }).expect(404);
+    }
+  });
 });
