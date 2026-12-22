@@ -72,6 +72,7 @@ curl -X POST localhost:5000/api/auth/create-admin -H 'Content-Type: application/
 | Path | For | Purpose |
 |---|---|---|
 | `/api/auth` | everyone | Sign in, register, passwords, demo |
+| `/api/cv/read` | everyone | Shows what we read from a CV, without saving it |
 | `/api/freelancer` | freelancers | Profile, CV, skills, jobs, education, contracts |
 | `/api/associate` | companies | Profile, requests for talent, recommendations, people hired |
 | `/api/associate-request` | visitors, staff | Companies apply for an account, staff review them |

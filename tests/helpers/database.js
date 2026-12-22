@@ -16,7 +16,7 @@ const createIfMissing = async () => {
 // Gives the test file an empty database with the current schema.
 const resetDatabase = async () => {
   await createIfMissing();
-  await db.query('DROP SCHEMA public CASCADE');
+  await db.query('DROP SCHEMA IF EXISTS public CASCADE');
   await db.query('CREATE SCHEMA public');
   await migrate();
 };

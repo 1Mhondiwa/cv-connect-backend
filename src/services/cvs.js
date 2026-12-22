@@ -4,7 +4,7 @@ const db = require('../config/database');
 const { readCv } = require('./cvReader');
 const { removeFile } = require('./files');
 const skills = require('./skills');
-const { notFound } = require('../utils/errors');
+const { badRequest, notFound } = require('../utils/errors');
 const logger = require('../utils/logger');
 
 const withIds = (entries) => entries.map((entry) => ({ id: crypto.randomUUID(), ...entry }));
@@ -18,6 +18,17 @@ const readUpload = async (file) => {
     logger.warn(`Could not read a CV: ${error.message}`);
     return null;
   }
+};
+
+// What a visitor sees before signing up. Nothing is saved, and contact details
+// are left out because nobody needs them on the screen.
+const preview = async (file) => {
+  const data = await readCv(file.buffer, file.originalname).catch((error) => {
+    logger.warn(`Could not read a CV: ${error.message}`);
+    throw badRequest('We could not read this file. Please try a PDF or Word document with text in it.');
+  });
+  const { first_name, last_name, headline, years_experience, skills: found, work_experience, education } = data;
+  return { first_name, last_name, headline, years_experience, skills: found, work_experience, education };
 };
 
 // What the CV does not mention stays as it was.
@@ -89,4 +100,4 @@ const updateEntry = (freelancerId, list, id, values) =>
 const removeEntry = (freelancerId, list, id) =>
   changeEntries(freelancerId, list, (entries) => ({ entries: entries.toSpliced(indexOf(entries, id), 1) }));
 
-module.exports = { saveUpload, addEntry, updateEntry, removeEntry };
+module.exports = { preview, saveUpload, addEntry, updateEntry, removeEntry };

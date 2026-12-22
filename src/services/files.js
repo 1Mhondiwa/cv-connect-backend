@@ -27,7 +27,7 @@ const removeFile = async (folder, filename) => {
 const removeUpload = async (file) => removeFile(file?.folder, file?.filename);
 
 // Storage for multer: reads the upload into memory, checks it and saves it
-// under a name nobody can guess.
+// under a name nobody can guess. Without a folder, the file is never saved.
 const databaseStorage = (folder, check) => ({
   _handleFile: async (req, file, done) => {
     try {
@@ -35,6 +35,7 @@ const databaseStorage = (folder, check) => ({
       // Too big: multer cut the file short and refuses the request itself
       if (file.stream.truncated) return done(null, {});
       check(file, buffer);
+      if (!folder) return done(null, { buffer, size: buffer.length });
       const filename = crypto.randomUUID() + path.extname(file.originalname).toLowerCase();
       await saveFile(folder, filename, buffer);
       return done(null, { folder, filename, buffer, size: buffer.length });

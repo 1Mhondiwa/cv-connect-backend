@@ -58,6 +58,16 @@ describe('details', () => {
 });
 
 describe('CV', () => {
+  it('is read for a visitor without an account, and never saved', async () => {
+    const read = (content, name) => visitor().post('/api/cv/read').attach('cv', Buffer.from(content), name);
+    const { body: { cv } } = await read(CV, 'cv.txt').expect(200);
+    expect(cv).toMatchObject({ first_name: 'Thandi', headline: 'Software Engineer', skills: expect.arrayContaining([expect.objectContaining({ name: 'React' })]) });
+    expect(cv.phone).toBeUndefined();
+    expect(await countFiles('cvs')).toBe(0);
+    await read('%PDF-1.4 broken', 'cv.pdf').expect(400);
+    await visitor().post('/api/cv/read').expect(400);
+  });
+
   it('fills in the profile from the file', async () => {
     await upload(CV, 'Thandi CV.txt').expect(200);
     const saved = await profile();
