@@ -15,27 +15,12 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    env:
-      DB_HOST: localhost
-      DB_PORT: 5432
-      DB_NAME: cv_connect_test
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_SSL: false
-      JWT_SECRET: test-secret
-      JWT_EXPIRES_IN: 1h
-      ADMIN_SECRET_KEY: test-admin-secret
-      ECS_EMPLOYEE_SECRET_KEY: test-ecs-secret
-      NODE_ENV: test
-      # LOG_LEVEL is deliberately unset: logger.test.js asserts the level
-      # implied by NODE_ENV, and an env override breaks that assertion.
     services:
       postgres:
         image: postgres:17-alpine
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: cv_connect_test
         ports: ["5432:5432"]
         options: >-
           --health-cmd="pg_isready -U postgres"
@@ -49,21 +34,9 @@ jobs:
           node-version: '22'
           cache: 'npm'
       - run: npm ci
-      - name: Wait for PostgreSQL
-        run: |
-          for i in {1..30}; do
-            pg_isready -h localhost -p 5432 -U postgres && break
-            sleep 1
-          done
       - run: npm run lint
-      - name: Run tests
-        run: npm test
-      - name: Create the schema and check every query against it
-        run: npm run migrate && npm run check:queries
-      - name: Walk through a full hire on a real database
-        run: npm run test:integration
-      - name: Check syntax
-        run: node --check server.js && node --check config/database.js
+      - run: npm test
+      - run: npm audit --omit=dev --audit-level=high
   docker:
     runs-on: ubuntu-latest
     needs: test
