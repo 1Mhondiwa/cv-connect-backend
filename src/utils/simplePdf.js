@@ -1,4 +1,3 @@
-// utils/simplePdf.js
 // One page of plain text as a PDF, enough for example documents.
 const escape = (text) => text
   .normalize('NFD').replace(/[^\x20-\x7e]/g, '')

@@ -1,7 +1,8 @@
 // Applies every migration that has not run yet, in filename order.
+require('../src/config/env');
 const fs = require('fs');
 const path = require('path');
-const { pool } = require('../config/database');
+const { pool } = require('../src/config/database');
 
 const migrationsDir = path.join(__dirname, '..', 'migrations');
 // Any fixed number: it stops two servers from migrating at the same time.
