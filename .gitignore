@@ -43,3 +43,4 @@ Thumbs.db
 AGENTS.md
 # Vercel
 .vercel
+.env.local
