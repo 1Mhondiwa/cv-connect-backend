@@ -1,7 +1,6 @@
-// utils/mailer.js
 // Sends email through Resend's web API. Free hosts block the usual SMTP ports,
 // so this needs only HTTPS. Without a key, emails are skipped and logged.
-const logger = require('./logger');
+const logger = require('../utils/logger');
 
 const isConfigured = () => Boolean(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
 
