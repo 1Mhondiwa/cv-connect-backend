@@ -1,4 +1,5 @@
 const express = require('express');
+const { signInLimiter, publicFormLimiter } = require('../middleware/protection');
 const router = express.Router();
 const authController = require('../controllers/authController');
 const { 
@@ -9,10 +10,10 @@ const {
 const { authenticateToken, requireRole } = require('../middleware/auth');
 
 // Freelancer registration
-router.post('/register', validateUserRegistration, authController.registerFreelancer);
+router.post('/register', publicFormLimiter, validateUserRegistration, authController.registerFreelancer);
 
 // User login (all roles)
-router.post('/login', validateLogin, authController.login);
+router.post('/login', signInLimiter, validateLogin, authController.login);
 
 // Admin adds a new associate
 router.post(
@@ -24,14 +25,14 @@ router.post(
 );
 
 // Add admin creation route
-router.post('/create-admin', authController.createAdmin);
+router.post('/create-admin', signInLimiter, authController.createAdmin);
 
 // Add ECS Employee creation route
-router.post('/create-ecs-employee', authController.createECSEmployee);
+router.post('/create-ecs-employee', signInLimiter, authController.createECSEmployee);
 
 // Add password reset routes
-router.post('/request-reset', authController.requestPasswordReset);
-router.post('/reset-password', authController.resetPassword);
+router.post('/request-reset', publicFormLimiter, authController.requestPasswordReset);
+router.post('/reset-password', signInLimiter, authController.resetPassword);
 
 // Add email verification route
 router.get('/verify-email/:token', authController.verifyEmail);

@@ -21,7 +21,7 @@ class Logger {
     const prefix = `[${timestamp}] [${level.toUpperCase()}]`;
     
     if (data) {
-      return `${prefix} ${message} ${JSON.stringify(data)}`;
+      return `${prefix} ${message} ${data instanceof Error ? data.stack : JSON.stringify(data)}`;
     }
     return `${prefix} ${message}`;
   }

@@ -1,3 +1,5 @@
+const crypto = require('crypto');
+
 // utils/passwordValidator.js
 
 /**
@@ -133,22 +135,19 @@ const generateStrongPassword = () => {
   const numbers = '0123456789';
   const symbols = '!@#$%^&*()_+-=[]{}|;:,.<>?';
   
-  let password = '';
-  
-  // Ensure at least one of each required character type
-  password += uppercase[Math.floor(Math.random() * uppercase.length)];
-  password += lowercase[Math.floor(Math.random() * lowercase.length)];
-  password += numbers[Math.floor(Math.random() * numbers.length)];
-  password += symbols[Math.floor(Math.random() * symbols.length)];
-  
-  // Fill the rest with random characters
+  const pick = (characters) => characters[crypto.randomInt(characters.length)];
   const allChars = uppercase + lowercase + numbers + symbols;
-  for (let i = 4; i < 12; i++) {
-    password += allChars[Math.floor(Math.random() * allChars.length)];
+
+  // One of each required kind, then fill the rest from all of them
+  const password = [uppercase, lowercase, numbers, symbols].map(pick);
+  while (password.length < 16) password.push(pick(allChars));
+
+  // Shuffle, so the required kinds are not always first
+  for (let i = password.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(i + 1);
+    [password[i], password[j]] = [password[j], password[i]];
   }
-  
-  // Shuffle the password
-  return password.split('').sort(() => Math.random() - 0.5).join('');
+  return password.join('');
 };
 
 /**

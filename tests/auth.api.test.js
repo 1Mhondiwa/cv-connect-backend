@@ -102,14 +102,13 @@ describe('POST /api/auth/request-reset', () => {
       expect(res.status).toBe(200);
       expect(res.body.debug).toBeDefined();
       expect(typeof res.body.debug.reset_token).toBe('string');
-      expect(res.body.debug.reset_token).toMatch(
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-      );
+      expect(res.body.debug.reset_token).toMatch(/^[0-9a-f]{64}$/);
 
       // Token must be persisted with an expiry
       const updateCall = db.query.mock.calls[1];
       expect(updateCall[0]).toMatch(/UPDATE "User"/i);
-      expect(updateCall[1]).toContain(res.body.debug.reset_token);
+      // Only its hash is stored
+      expect(updateCall[1]).not.toContain(res.body.debug.reset_token);
     } finally {
       if (originalEnv === undefined) {
         delete process.env.NODE_ENV;

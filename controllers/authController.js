@@ -1,10 +1,23 @@
 // controllers/authController.js
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
-const { v4: uuidv4 } = require('uuid');
+const crypto = require('crypto');
 const db = require('../config/database');
 const logger = require('../utils/logger');
 const { validatePassword } = require('../utils/passwordValidator');
+const { sendEmail } = require('../utils/mailer');
+
+const cleanEmail = (email) => String(email || '').trim().toLowerCase();
+
+// Only a hash of a reset token is stored, so reading the database is not
+// enough to take over an account.
+const hashToken = (token) => crypto.createHash('sha256').update(String(token)).digest('hex');
+
+// An unset key refuses everyone. It never means "no key needed".
+const matchesSecret = (given, expected) => {
+  if (!expected || typeof given !== 'string') return false;
+  return crypto.timingSafeEqual(Buffer.from(hashToken(given)), Buffer.from(hashToken(expected)));
+};
 
 // Generate JWT token
 const generateToken = (userId) => {
@@ -22,7 +35,8 @@ const registerFreelancer = async (req, res) => {
   const client = await db.pool.connect();
   
   try {
-    const { email, password, first_name, last_name, phone } = req.body;
+    const { password, first_name, last_name, phone } = req.body;
+    const email = cleanEmail(req.body.email);
     
     // Check if email already exists
     const existingUser = await client.query(
@@ -38,7 +52,7 @@ const registerFreelancer = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const hashedPassword = await bcrypt.hash(password, salt);
     
     // Begin transaction
@@ -100,7 +114,8 @@ const addAssociate = async (req, res) => {
   const client = await db.pool.connect();
   
   try {
-    const { email, password, industry, contact_person, phone, address, website, company_name } = req.body;
+    const { password, industry, contact_person, phone, address, website, company_name } = req.body;
+    const email = cleanEmail(req.body.email);
     
     // Check if email already exists
     const existingUser = await client.query(
@@ -116,7 +131,7 @@ const addAssociate = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const hashedPassword = await bcrypt.hash(password, salt);
     
     // Begin transaction
@@ -173,7 +188,8 @@ const addAssociate = async (req, res) => {
 // User login (admin, associate, freelancer)
 const login = async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = cleanEmail(req.body.email);
     
     logger.auth('Login attempt', { email });
     
@@ -279,7 +295,7 @@ const login = async (req, res) => {
 // Reset password request
 const requestPasswordReset = async (req, res) => {
   try {
-    const { email } = req.body;
+    const email = cleanEmail(req.body.email);
     
     // Check if user exists
     const userResult = await db.query(
@@ -298,19 +314,27 @@ const requestPasswordReset = async (req, res) => {
     const userId = userResult.rows[0].user_id;
     
     // Generate reset token
-    const resetToken = uuidv4();
+    const resetToken = crypto.randomBytes(32).toString('hex');
     const tokenExpires = new Date();
     tokenExpires.setHours(tokenExpires.getHours() + 1); // Token valid for 1 hour
     
     // Save token to database
     await db.query(
       'UPDATE "User" SET verification_token = $1, token_expires_at = $2 WHERE user_id = $3',
-      [resetToken, tokenExpires, userId]
+      [hashToken(resetToken), tokenExpires, userId]
     );
     
-// Send the reset link by email when email delivery is configured.
-    // For this MVP, log the token server-side so it can be used in development.
-    logger.debug(`Password reset token for user ${userId}: ${resetToken}`);
+    // Not awaited: the answer must not take longer when the account exists.
+    sendEmail({
+      to: email,
+      subject: 'Reset your CV Connect password',
+      text: `Someone asked to reset the password for this CV Connect account.
+
+Choose a new password here, within one hour:
+${process.env.CLIENT_URL}/reset-password?token=${resetToken}
+
+If this wasn't you, you can ignore this email.`
+    });
 
     const response = {
       success: true,
@@ -318,7 +342,7 @@ const requestPasswordReset = async (req, res) => {
     };
 
     // Only expose the token in non-production environments
-    if (process.env.NODE_ENV !== 'production') {
+    if (['development', 'test'].includes(process.env.NODE_ENV)) {
       response.debug = {
         reset_token: resetToken,
         expires: tokenExpires
@@ -360,7 +384,7 @@ const resetPassword = async (req, res) => {
     // Find user with this token
     const userResult = await db.query(
       'SELECT user_id FROM "User" WHERE verification_token = $1 AND token_expires_at > NOW()',
-      [token]
+      [hashToken(token)]
     );
     
     if (userResult.rowCount === 0) {
@@ -373,7 +397,7 @@ const resetPassword = async (req, res) => {
     const userId = userResult.rows[0].user_id;
     
     // Hash new password
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const hashedPassword = await bcrypt.hash(password, salt);
     
     // Update password and clear token
@@ -401,13 +425,22 @@ const createAdmin = async (req, res) => {
   const client = await db.pool.connect();
   
   try {
-    const { email, password, secretKey } = req.body;
+    const { password, secretKey } = req.body;
+    const email = cleanEmail(req.body.email);
     
     // Check if secret key matches
-    if (secretKey !== process.env.ADMIN_SECRET_KEY) {
+    if (!matchesSecret(secretKey, process.env.ADMIN_SECRET_KEY)) {
       return res.status(403).json({
         success: false,
         message: 'Invalid secret key'
+      });
+    }
+    
+    const passwordCheck = validatePassword(password || '');
+    if (!email || !passwordCheck.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: email ? passwordCheck.errors[0] : 'Email is required'
       });
     }
     
@@ -425,7 +458,7 @@ const createAdmin = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const hashedPassword = await bcrypt.hash(password, salt);
     
     // Create admin user
@@ -466,13 +499,22 @@ const createECSEmployee = async (req, res) => {
   const client = await db.pool.connect();
   
   try {
-    const { email, password, first_name, last_name, phone, department, position, employee_id_number, secretKey } = req.body;
+    const { password, first_name, last_name, phone, department, position, employee_id_number, secretKey } = req.body;
+    const email = cleanEmail(req.body.email);
     
     // Check if secret key matches ECS Employee secret key
-    if (secretKey !== process.env.ECS_EMPLOYEE_SECRET_KEY) {
+    if (!matchesSecret(secretKey, process.env.ECS_EMPLOYEE_SECRET_KEY)) {
       return res.status(403).json({
         success: false,
         message: 'Invalid secret key'
+      });
+    }
+    
+    const passwordCheck = validatePassword(password || '');
+    if (!email || !passwordCheck.isValid) {
+      return res.status(400).json({
+        success: false,
+        message: email ? passwordCheck.errors[0] : 'Email is required'
       });
     }
     
@@ -508,7 +550,7 @@ const createECSEmployee = async (req, res) => {
     await client.query('BEGIN');
     
     // Hash password
-    const salt = await bcrypt.genSalt(10);
+    const salt = await bcrypt.genSalt(12);
     const hashedPassword = await bcrypt.hash(password, salt);
     
     // Create user record
@@ -582,7 +624,7 @@ const verifyEmail = async (req, res) => {
     // Find user with this token
     const userResult = await db.query(
       'SELECT user_id FROM "User" WHERE verification_token = $1 AND token_expires_at > NOW()',
-      [token]
+      [hashToken(token)]
     );
     
     if (userResult.rowCount === 0) {
