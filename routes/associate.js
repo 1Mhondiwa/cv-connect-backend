@@ -8,8 +8,6 @@ const { removeFile, removeUpload } = require('../utils/fileStore');
 const { withSignedContracts } = require('../utils/fileLinks');
 const logger = require('../utils/logger');
 const { logActivity } = require('../utils/activityLogger');
-const bcrypt = require('bcryptjs');
-const { validatePassword } = require('../utils/passwordValidator');
 
 // Get associate profile
 router.get('/profile', authenticateToken, requireRole(['associate']), async (req, res) => {
@@ -431,96 +429,6 @@ router.get('/activity', authenticateToken, requireRole(['associate']), async (re
     res.json({ success: true, activities: result.rows });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to fetch activity', error: error.message });
-  }
-});
-
-// Change password for associate
-router.post('/change-password', authenticateToken, requireRole(['associate']), async (req, res) => {
-  try {
-    const userId = req.user.user_id;
-    const { oldPassword, newPassword } = req.body;
-    
-    logger.debug(`🔍 Change password request for user ${userId}`);
-    
-    if (!newPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'New password is required'
-      });
-    }
-    
-    // Validate new password strength
-    const passwordValidation = validatePassword(newPassword);
-    if (!passwordValidation.isValid) {
-      return res.status(400).json({
-        success: false,
-        message: passwordValidation.errors[0] // Return first error
-      });
-    }
-    
-    // Get current user with hashed password and temp password status
-    const userResult = await db.query(
-      'SELECT hashed_password, has_changed_temp_password FROM "User" WHERE user_id = $1',
-      [userId]
-    );
-    
-    if (userResult.rowCount === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'User not found'
-      });
-    }
-    
-    const currentHashedPassword = userResult.rows[0].hashed_password;
-    
-
-    
-    // Always require old password (for first-time users, this will be their temporary password)
-    if (!oldPassword) {
-      return res.status(400).json({
-        success: false,
-        message: 'Old password is required'
-      });
-    }
-    
-    // Verify old password
-    const isOldPasswordValid = await bcrypt.compare(oldPassword, currentHashedPassword);
-    
-    if (!isOldPasswordValid) {
-      return res.status(400).json({
-        success: false,
-        message: 'Old password is incorrect'
-      });
-    }
-    
-    // Hash new password
-    const salt = await bcrypt.genSalt(10);
-    const newHashedPassword = await bcrypt.hash(newPassword, salt);
-    
-    // Update password and mark temp password as changed
-    await db.query(
-      'UPDATE "User" SET hashed_password = $1, has_changed_temp_password = $2 WHERE user_id = $3',
-      [newHashedPassword, true, userId]
-    );
-    
-    // Log the activity
-    await logActivity({
-      user_id: userId,
-      role: 'associate',
-      activity_type: 'Password Changed'
-    });
-    
-    return res.status(200).json({
-      success: true,
-      message: 'Password changed successfully'
-    });
-  } catch (error) {
-    logger.error('Change password error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Internal server error',
-      error: error.message
-    });
   }
 });
 

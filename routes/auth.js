@@ -15,6 +15,7 @@ router.post('/register', publicFormLimiter, validateUserRegistration, authContro
 // User login (all roles)
 router.post('/login', signInLimiter, validateLogin, authController.login);
 router.post('/demo', signInLimiter, authController.demoLogin);
+router.post('/change-password', authenticateToken, authController.changePassword);
 
 // Admin adds a new associate
 router.post(

@@ -7,6 +7,10 @@ const { DEMO_ACCOUNTS } = require('../services/demoData');
 const logger = require('../utils/logger');
 const { validatePassword } = require('../utils/passwordValidator');
 const { sendEmail } = require('../utils/mailer');
+const { logActivity } = require('../utils/activityLogger');
+
+const BCRYPT_ROUNDS = 12;
+const hashPassword = (password) => bcrypt.hash(password, BCRYPT_ROUNDS);
 
 const cleanEmail = (email) => String(email || '').trim().toLowerCase();
 
@@ -53,8 +57,7 @@ const registerFreelancer = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
     
     // Begin transaction
     await client.query('BEGIN');
@@ -132,8 +135,7 @@ const addAssociate = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
     
     // Begin transaction
     await client.query('BEGIN');
@@ -313,6 +315,34 @@ const demoLogin = async (req, res) => {
   }
 };
 
+// Changes the password of whoever is signed in, whatever their role.
+const changePassword = async (req, res) => {
+  try {
+    const { user_id: userId, user_type: role } = req.user;
+    const { oldPassword, newPassword } = req.body;
+    if (!oldPassword || !newPassword) {
+      return res.status(400).json({ success: false, message: 'Both the current and the new password are required' });
+    }
+    const { isValid, errors } = validatePassword(newPassword);
+    if (!isValid) return res.status(400).json({ success: false, message: errors[0] });
+
+    const { rows: [user] } = await db.query('SELECT hashed_password FROM "User" WHERE user_id = $1', [userId]);
+    if (!(await bcrypt.compare(oldPassword, user.hashed_password))) {
+      return res.status(400).json({ success: false, message: 'The current password is not correct' });
+    }
+
+    await db.query(
+      'UPDATE "User" SET hashed_password = $1, has_changed_temp_password = TRUE WHERE user_id = $2',
+      [await hashPassword(newPassword), userId]
+    );
+    await logActivity({ user_id: userId, role, activity_type: 'Password Changed' });
+    return res.json({ success: true, message: 'Password changed' });
+  } catch (error) {
+    logger.error('Change password error:', error);
+    return res.status(500).json({ success: false, message: 'Internal server error' });
+  }
+};
+
 // Reset password request
 const requestPasswordReset = async (req, res) => {
   try {
@@ -418,8 +448,7 @@ const resetPassword = async (req, res) => {
     const userId = userResult.rows[0].user_id;
     
     // Hash new password
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
     
     // Update password and clear token
     await db.query(
@@ -479,8 +508,7 @@ const createAdmin = async (req, res) => {
     }
     
     // Hash password
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
     
     // Create admin user
     const userResult = await client.query(
@@ -571,8 +599,7 @@ const createECSEmployee = async (req, res) => {
     await client.query('BEGIN');
     
     // Hash password
-    const salt = await bcrypt.genSalt(12);
-    const hashedPassword = await bcrypt.hash(password, salt);
+    const hashedPassword = await hashPassword(password);
     
     // Create user record
     const userResult = await client.query(
@@ -682,6 +709,7 @@ module.exports = {
   addAssociate,
   login,
   demoLogin,
+  changePassword,
   requestPasswordReset,
   resetPassword,
   createAdmin,
