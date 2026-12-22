@@ -1,6 +1,6 @@
 // Gives visitors something to try without signing up. Everything belongs to
 // @demo.example accounts, which cannot receive email and have no known
-// password. It is rebuilt whenever the server starts.
+// password.
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const db = require('../../config/database');
@@ -37,7 +37,7 @@ const createUserAdder = async (add) => {
   const password = await bcrypt.hash(crypto.randomBytes(24).toString('hex'), 10);
   return (key, type, days) =>
     add('users', {
-      email: key + DOMAIN, hashed_password: password, user_type: type, created_at: ago(days * DAY), last_login: ago((days % 9) * 5)
+      email: key + DOMAIN, hashed_password: password, user_type: type, created_at: ago(days * DAY), last_login: ago((days % 9) * 5 + 1)
     });
 };
 
@@ -194,21 +194,33 @@ const addConversations = async (add, companies, people, userIdOf) => {
   }
 };
 
-const seedDemo = () =>
+const seed = async (client) => {
+  const add = createAdd(client);
+  await clear(client);
+  const addUser = await createUserAdder(add);
+  const companies = await addCompanies(add, addUser);
+  const people = await addFreelancers(client, add, addUser);
+  const userIdOf = (key) => (companies[key] || people[key]).user_id;
+  const requests = await addRequests(add, companies, people);
+  await addHires(add, requests, people);
+  await addInterviews(add, requests, people, userIdOf);
+  await addConversations(add, companies, people, userIdOf);
+  for (const [key, type, status, details, hours] of HISTORY) {
+    await add('activities', { user_id: userIdOf(key), activity_type: type, status, details, activity_date: ago(hours) });
+  }
+};
+
+// Visitors use the demo up: they finish the interview and hire people. So it
+// starts over for the next visitor, once nobody has opened it for a while.
+const refreshDemo = () =>
   db.transaction(async (client) => {
-    const add = createAdd(client);
-    await clear(client);
-    const addUser = await createUserAdder(add);
-    const companies = await addCompanies(add, addUser);
-    const people = await addFreelancers(client, add, addUser);
-    const userIdOf = (key) => (companies[key] || people[key]).user_id;
-    const requests = await addRequests(add, companies, people);
-    await addHires(add, requests, people);
-    await addInterviews(add, requests, people, userIdOf);
-    await addConversations(add, companies, people, userIdOf);
-    for (const [key, type, status, details, hours] of HISTORY) {
-      await add('activities', { user_id: userIdOf(key), activity_type: type, status, details, activity_date: ago(hours) });
-    }
+    // Two visitors at the same moment share one fresh start
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('demo'))`);
+    const { rowCount: isInUse } = await client.query(
+      `SELECT 1 FROM users WHERE email = ANY ($1) AND last_login > NOW() - INTERVAL '30 minutes'`,
+      [Object.values(DEMO_ACCOUNTS)]
+    );
+    if (!isInUse) await seed(client);
   });
 
-module.exports = { seedDemo, DEMO_ACCOUNTS };
+module.exports = { refreshDemo, DEMO_ACCOUNTS };
