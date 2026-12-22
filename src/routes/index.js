@@ -15,6 +15,7 @@ router.use('/search', require('./search'));
 router.use('/hiring', require('./hiring'));
 router.use('/interview', require('./interviews'));
 router.use('/message', require('./messages'));
+router.use('/cv', require('./cv'));
 router.use('/visitor', require('./visits'));
 router.use('/jobs', require('./jobs'));
 

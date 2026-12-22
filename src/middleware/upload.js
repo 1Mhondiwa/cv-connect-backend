@@ -23,7 +23,7 @@ const SIGNATURES = {
 
 const extensionOf = (file) => path.extname(file.originalname).toLowerCase();
 
-// Middleware that accepts one file in `field` and saves it in `folder`.
+// Middleware that accepts one file in `field` and saves it in `folder`, if there is one.
 const acceptFile = ({ field, folder, extensions, maxSize, message }) =>
   multer({
     storage: databaseStorage(folder, (file, buffer) => {
@@ -38,13 +38,15 @@ const acceptFile = ({ field, folder, extensions, maxSize, message }) =>
     defParamCharset: 'utf8'
   }).single(field);
 
-const acceptCv = acceptFile({
+const CV = {
   field: 'cv',
-  folder: 'cvs',
   extensions: ['.pdf', '.docx', '.doc', '.txt'],
   maxSize: DOCUMENT_SIZE,
   message: 'Please choose a PDF, DOCX, DOC or TXT file'
-});
+};
+const acceptCv = acceptFile({ ...CV, folder: 'cvs' });
+// For visitors who only want to see what we read
+const acceptCvWithoutSaving = acceptFile(CV);
 
 const acceptPicture = acceptFile({
   field: 'image',
@@ -70,4 +72,4 @@ const acceptSignedContract = acceptFile({
   message: 'The signed contract must be a PDF file'
 });
 
-module.exports = { acceptCv, acceptPicture, acceptContract, acceptSignedContract };
+module.exports = { acceptCv, acceptCvWithoutSaving, acceptPicture, acceptContract, acceptSignedContract };
