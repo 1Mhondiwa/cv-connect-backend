@@ -1,45 +1,36 @@
+# Free plan: the service sleeps after 15 minutes without visitors and takes
+# about a minute to wake up.
 services:
   - type: web
-    name: cv-connect-backend
+    name: cv-connect-api
     runtime: node
     plan: free
-    buildCommand: npm ci --only=production
-    startCommand: node server.js
+    region: frankfurt
+    buildCommand: npm ci --omit=dev --ignore-scripts
+    # Free services have no separate release step, so migrations run first here.
+    startCommand: node scripts/migrate.js && node server.js
+    healthCheckPath: /api/health
     envVars:
+      - key: NODE_VERSION
+        value: "22"
       - key: NODE_ENV
         value: production
-      - key: PORT
-        value: 10000
-      # Database - already on Supabase, just need these:
-      - key: DB_HOST
+      - key: DATABASE_URL
         sync: false
-      - key: DB_PORT
-        value: "5432"
-      - key: DB_NAME
-        sync: false
-      - key: DB_USER
-        sync: false
-      - key: DB_PASSWORD
-        sync: false
-      - key: DB_SSL
-        value: "true"
       - key: JWT_SECRET
-        sync: false
+        generateValue: true
       - key: JWT_EXPIRES_IN
-        value: "1h"
+        value: 12h
       - key: ADMIN_SECRET_KEY
-        sync: false
+        generateValue: true
       - key: ECS_EMPLOYEE_SECRET_KEY
-        sync: false
+        generateValue: true
       - key: CLIENT_URL
         value: https://cv-connect-app.vercel.app
-      - key: EMAIL_SERVICE
-        sync: false
-      - key: EMAIL_USER
-        sync: false
-      - key: EMAIL_PASS
+      - key: LOG_LEVEL
+        value: info
+      # Optional: password reset emails
+      - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
         sync: false
-      - key: LOG_LEVEL
-        value: info

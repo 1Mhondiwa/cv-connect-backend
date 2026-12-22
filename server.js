@@ -9,9 +9,6 @@ const contractScheduler = require('./services/contractScheduler');
 
 const server = http.createServer(app);
 
-// Make app context available globally for activity broadcasting
-global.app = app;
-
 attachRealtime(server);
 
 // Start the server
@@ -27,6 +24,9 @@ const PORT = process.env.PORT || 5000;
     logger.production(`Environment: ${process.env.NODE_ENV || 'development'}`);
     logger.production(`Database status: ${dbConnected ? '✅ Connected' : '❌ Disconnected (will retry)'}`);
   });
+
+  // A sleeping free server misses the nightly run, so catch up on start
+  if (dbConnected) await contractScheduler.runNow();
 })();
 
 // Start scheduled notification processor
@@ -36,7 +36,7 @@ scheduledNotificationProcessor.start();
 contractScheduler.start();
 
 // Handle graceful shutdown
-process.on('SIGINT', async () => {
+const shutDown = async () => {
   logger.production('Gracefully shutting down...');
 
   // Stop scheduled notification processor
@@ -53,4 +53,8 @@ process.on('SIGINT', async () => {
     logger.production('Server closed.');
     process.exit(0);
   });
-});
+};
+
+// Hosts stop a server with SIGTERM, a terminal does it with SIGINT
+process.on('SIGTERM', shutDown);
+process.on('SIGINT', shutDown);
