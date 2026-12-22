@@ -50,6 +50,15 @@ describe('the demo', () => {
     await Promise.all([signInToDemo('associate'), signInToDemo('freelancer')]);
     await as(first).get('/associate/profile').expect(200);
 
+    // Somebody finishes the interview: the next visitor gets a new one
+    const open = async () => (await as(first).get('/interview').expect(200)).body.interviews.filter((interview) => interview.status === 'accepted');
+    const [used, ...others] = await open();
+    expect(others).toHaveLength(0);
+    await as(first).put('/interview/status').send({ interview_id: used.interview_id, status: 'completed' }).expect(200);
+    await signInToDemo('freelancer');
+    const [fresh] = await open();
+    expect(fresh.interview_id).not.toBe(used.interview_id);
+
     await db.query(`UPDATE users SET last_login = NOW() - INTERVAL '1 hour' WHERE email LIKE '%@demo.example'`);
     await signInToDemo('associate');
     await as(first).get('/associate/profile').expect(401);

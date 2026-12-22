@@ -1,11 +1,12 @@
 // Two copies of the server on one database, as on a serverless host
 const { spawn } = require('child_process');
+const { once } = require('events');
+const net = require('net');
 const path = require('path');
 const { as, askForTalent, createAdmin, createCompany, createFreelancer, openSocket, planInterview, recommend, startApi } = require('../helpers/api');
 
 startApi();
 
-const PORT = 5600 + Number(process.env.JEST_WORKER_ID);
 let second;
 let company;
 let freelancer;
@@ -14,8 +15,19 @@ let there;
 
 const next = (socket, event) => new Promise((resolve) => socket.once(event, resolve));
 
+const findFreePort = async () => {
+  const probe = net.createServer().listen(0);
+  await once(probe, 'listening');
+  const { port } = probe.address();
+  probe.close();
+  return port;
+};
+
 beforeAll(async () => {
+  const PORT = await findFreePort();
   second = spawn('node', [path.join(__dirname, '../../src/server.js')], { env: { ...process.env, PORT, LOG_LEVEL: 'info' } });
+  // Never leave it running when a test run is cut short
+  process.once('exit', () => second.kill());
   await new Promise((resolve) => second.stdout.on('data', (line) => String(line).includes('listening') && resolve()));
   [company, freelancer] = [await createCompany(), await createFreelancer()];
   here = openSocket(company.token);

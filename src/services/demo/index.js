@@ -210,8 +210,27 @@ const seed = async (client) => {
   }
 };
 
+// The video call is what most people come to try, so there is always one to join.
+const addNextInterview = async (client) => {
+  const title = REQUESTS.find(([key]) => key === INTERVIEWS[0][0])[2];
+  const [, , type, hours, minutes, status, note] = INTERVIEWS[0];
+  await client.query(
+    `INSERT INTO interviews (request_id, associate_id, freelancer_id, interview_type, scheduled_date, duration_minutes, status, interview_notes)
+     SELECT r.request_id, a.associate_id, f.freelancer_id, $4, $5, $6, $7, $8
+     FROM users company
+     JOIN associates a USING (user_id)
+     JOIN talent_requests r ON r.associate_id = a.associate_id AND r.title = $3
+     JOIN users person ON person.email = $2
+     JOIN freelancers f ON f.user_id = person.user_id
+     WHERE company.email = $1
+     ON CONFLICT DO NOTHING`,
+    [DEMO_ACCOUNTS.associate, DEMO_ACCOUNTS.freelancer, title, type, ago(-hours), minutes, status, note]
+  );
+};
+
 // Visitors use the demo up: they finish the interview and hire people. So it
-// starts over for the next visitor, once nobody has opened it for a while.
+// starts over once nobody has opened it for a while. Until then, starting over
+// would sign out whoever is still looking around.
 const refreshDemo = () =>
   db.transaction(async (client) => {
     // Two visitors at the same moment share one fresh start
@@ -220,7 +239,8 @@ const refreshDemo = () =>
       `SELECT 1 FROM users WHERE email = ANY ($1) AND last_login > NOW() - INTERVAL '30 minutes'`,
       [Object.values(DEMO_ACCOUNTS)]
     );
-    if (!isInUse) await seed(client);
+    if (isInUse) await addNextInterview(client);
+    else await seed(client);
   });
 
 module.exports = { refreshDemo, DEMO_ACCOUNTS };
