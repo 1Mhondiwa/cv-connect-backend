@@ -69,6 +69,21 @@ describe('signing in', () => {
     await signIn('thandi@example.com', 'wrong').expect(429);
     delete process.env.TEST_RATE_LIMITS;
   });
+
+  it('does not count a successful sign-in against the limit', async () => {
+    await db.query('DELETE FROM rate_limits');
+    process.env.TEST_RATE_LIMITS = '1';
+    try {
+      for (let attempt = 0; attempt < 9; attempt += 1) await signIn('thandi@example.com', 'wrong').expect(401);
+      await signIn('thandi@example.com').expect(200);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await signIn('thandi@example.com', 'wrong').expect(401);
+      await signIn('thandi@example.com', 'wrong').expect(429);
+    } finally {
+      delete process.env.TEST_RATE_LIMITS;
+      await db.query('DELETE FROM rate_limits');
+    }
+  });
 });
 
 describe('passwords', () => {
