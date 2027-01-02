@@ -197,7 +197,9 @@ describe('video calls', () => {
   it('continue when a connection is renewed', async () => {
     const [one, two] = await connectBoth();
     await join(one);
+    const firstArrival = next(one, 'call:peer-joined');
     await join(two);
+    expect(await firstArrival).toEqual({ interviewId, resuming: false });
     const left = listen(one, 'call:peer-left');
     two.disconnect();
     const renewed = await connect(freelancer);
